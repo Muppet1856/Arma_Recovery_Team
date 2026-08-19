@@ -1,6 +1,7 @@
 name: Build and Sign Arma Mod
 on:
   push:
+  pull_request:
 
 jobs:
   build-and-sign:
@@ -9,16 +10,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install HEMTT
         uses: arma-actions/hemtt@v1
-      - name: Set Up Private Key
-        env:
-          BIPRIVATEKEY: ${{ secrets.BIPRIVATEKEY }}
-        run: |
-          mkdir -p keys
-          echo "$BIPRIVATEKEY" | base64 -d > keys/RecoveryTeam.biprivatekey
       - name: Build and Sign Mod
         run: hemtt release -v
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mod-release
-          path: '**/*.pbo'
+          path: releases/*.zip
+          if-no-files-found: error

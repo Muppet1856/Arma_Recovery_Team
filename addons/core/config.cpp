@@ -5,12 +5,12 @@ class CfgPatches
   class rt_core
   {
     name = "Recovery Team (Core)";
-    author = "You";
+    author = "Muppet1856";
     requiredVersion = 2.06;
-    requiredAddons[] = {};
-    units[] = {};
+    requiredAddons[] = {"A3_Modules_F"};
+    units[] = {"RT_Module_CallRecovery"};
     weapons[] = {};
-    version = "1.8.0";
+    version = "1.9.0";
     versionAr[] = {MAJOR, MINOR, PATCHLVL};
   };
 };
@@ -22,17 +22,20 @@ class CfgFunctions
     tag = "RT";
     class core
     {
-      file = "functions";
+      file = "\rt\addons\core\functions";
       class registerSettings { preInit = 1; };
       class init { postInit = 1; };
       class addWreckAction {};
+      class tagWreck {};
       class startRecovery {};
+      class processQueue {};
       class recoverWreck {};
       class spawnHelo {};
       class cleanup {};
       class tryFastRope {};
       class keybindCall {};
       class moduleCallRecovery {};
+      class notify {};
     };
   };
 };
@@ -65,22 +68,15 @@ class CfgEditorSubcategories
 
 class CfgVehicles
 {
-  class Logic;
-  class Module_F: Logic
+  class Module_F
   {
-    class ArgumentsBaseUnits
-    {
-      class Units;
-    };
-    class ModuleDescription
-    {
-      class EmptyDetector;
-    };
+    class ModuleDescription;
   };
 
   class RT_Module_CallRecovery: Module_F
   {
     scope = 2;
+    scopeCurator = 2;
     displayName = "Call Recovery (Nearest Wreck)";
     icon = "\A3\ui_f\data\map\markers\military\pickup_CA.paa";
     category = "RT_Editor";

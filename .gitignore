@@ -1,0 +1,13 @@
+.hemttout/
+releases/
+dist/
+
+*.pbo
+*.bisign
+*.biprivatekey
+*.hemttprivatekey
+
+@RecoveryTeam/mod.cpp
+@RecoveryTeam/addons/*.pbo*
+@RecoveryTeam/userconfig/
+@RecoveryTeam/keys/*.bikey

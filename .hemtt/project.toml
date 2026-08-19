@@ -1,27 +1,24 @@
-name = "RecoveryTeam"
-author = "You"
-prefix = "rt_core"
-[signing]
-file = "keys/RecoveryTeam.biprivatekey"
+name = "Recovery Team"
+author = "Muppet1856"
+prefix = "rt"
 
 [version]
-path = "mod.cpp"
-pattern = "version = \"{major}.{minor}.{patch}\";"
+path = "addons/core/script_version.hpp"
+git_hash = 0
 
-[hemtt.release]
-# Where the finished @mod will be placed
-directory = "dist"
-
-[hemtt.options]
-# Extra files/folders to include in release
+[files]
 include = [
-    "@RecoveryTeam/userconfig",
-    "@RecoveryTeam/keys",
-    "README.md",
+    "userconfig/**",
     "make_pbo.bat",
-    "make_pbo.sh"
+    "make_pbo.sh",
 ]
 
-[hemtt.pack]
-# PBOs to pack (from ./addons/*)
-# HEMTT automatically packs every folder in ./addons; ensure our source is here.
+[signing]
+authority = "RecoveryTeam"
+version = 3
+
+[hemtt.release]
+folder = "RecoveryTeam"
+
+[lints.sqf.var_all_caps]
+options.ignore = ["RT_*"]
