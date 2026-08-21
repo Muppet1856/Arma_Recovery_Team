@@ -6,9 +6,13 @@ RT_ENABLE_FASTROPE       = true;
 RT_USE_AUTOSCAN          = false;
 RT_AUTOSCAN_INTERVAL     = 60;
 RT_WRECK_RETENTION       = 900;
-RT_DELETE_WRECK_ON_RTB   = true;
+// "RESPAWN": depart with and delete the wreck for mission respawn.
+// "REPAIR": return the wreck to mrk_recovery_base and repair it automatically.
+RT_RECOVERY_MODE         = "RESPAWN";
 
-RT_HOVER_ALT             = 18;
+// Native AI hover command. Keep below 10 so helicopter collision avoidance
+// does not force a much higher altitude shelf near the target.
+RT_HOVER_ALT             = 9.9;
 RT_CRUISE_ALT            = 60;
 RT_LIFT_ALT              = 40;
 RT_APPROACH_SLOW         = true;

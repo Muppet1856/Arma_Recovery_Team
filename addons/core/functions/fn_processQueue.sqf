@@ -24,7 +24,7 @@ while { true } do {
     };
     private _tagged = (missionNamespace getVariable ["RT_WRECK_TAGGED", []]) - [_wreck, objNull];
     missionNamespace setVariable ["RT_WRECK_TAGGED", _tagged];
-    if (_requestOwner isEqualTo 2) then {
+    if (_requestOwner in [0, 2] && {hasInterface}) then {
       ["Recovery completed."] call RT_fnc_notify;
     } else {
       if (_requestOwner > 2) then {
@@ -37,7 +37,7 @@ while { true } do {
       _wreck setVariable ["RT_recoveryState", "FAILED", true];
       _wreck setVariable ["BIS_fnc_GC_ignore", false, true];
     };
-    if (_requestOwner isEqualTo 2) then {
+    if (_requestOwner in [0, 2] && {hasInterface}) then {
       ["Recovery failed. The wreck can be requested again."] call RT_fnc_notify;
     } else {
       if (_requestOwner > 2) then {

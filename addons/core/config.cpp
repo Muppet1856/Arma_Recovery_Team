@@ -10,7 +10,7 @@ class CfgPatches
     requiredAddons[] = {"A3_Modules_F"};
     units[] = {"RT_Module_CallRecovery"};
     weapons[] = {};
-    version = "1.9.0";
+    version = "1.9.10";
     versionAr[] = {MAJOR, MINOR, PATCHLVL};
   };
 };
@@ -26,10 +26,14 @@ class CfgFunctions
       class registerSettings { preInit = 1; };
       class init { postInit = 1; };
       class addWreckAction {};
+      class deployRequestSmoke {};
+      class extinguishWreckVisuals {};
       class tagWreck {};
       class startRecovery {};
       class processQueue {};
       class recoverWreck {};
+      class recoverTeamByRope {};
+      class nativePrecisionHover {};
       class spawnHelo {};
       class cleanup {};
       class tryFastRope {};

@@ -46,9 +46,17 @@ private _addList = {
 ["RT_USE_AUTOSCAN", "Enable Auto-scan", "Periodically discovers wrecks that were not observed by the killed event handler.", false] call _addCheckbox;
 ["RT_AUTOSCAN_INTERVAL", "Auto-scan Interval (sec)", "Seconds between enabled auto-scan sweeps.", 10, 300, 60, 0, "Core"] call _addSlider;
 ["RT_WRECK_RETENTION", "Wreck Retention (sec)", "Minimum time an available wreck is protected from garbage collection.", 60, 3600, 900, 0, "Core"] call _addSlider;
-["RT_DELETE_WRECK_ON_RTB", "Delete Wreck on Arrival", "Delete the wreck at base instead of placing it beside the base marker.", true] call _addCheckbox;
+[
+  "RT_RECOVERY_MODE",
+  "Recovery Outcome",
+  "Choose whether the Huron departs with the wreck for mission respawn or returns it to the recovery-base marker for automatic repair.",
+  ["RESPAWN", "REPAIR"],
+  ["Depart Map / Respawn", "Return to Repair Bay"],
+  0,
+  "Outcome"
+] call _addList;
 
-["RT_HOVER_ALT", "Hover Altitude (m)", "Hover height used for fast-roping and pickup.", 10, 40, 18, 0] call _addSlider;
+["RT_HOVER_ALT", "Native Hover Command (m)", "Low flyInHeight command used for fast-rope and sling capture. The aircraft's measured ATL height varies with terrain and airframe.", 7.5, 9.9, 9.9, 1] call _addSlider;
 ["RT_CRUISE_ALT", "Cruise Altitude (m)", "Transit altitude to the target and base.", 30, 200, 60, 0] call _addSlider;
 ["RT_LIFT_ALT", "Lift Altitude (m)", "Transit altitude while carrying the wreck.", 20, 150, 40, 0] call _addSlider;
 ["RT_APPROACH_SLOW", "Slow LZ Approach", "Use limited speed near the landing and pickup zones.", true] call _addCheckbox;

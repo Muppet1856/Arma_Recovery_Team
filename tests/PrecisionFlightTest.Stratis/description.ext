@@ -1,0 +1,14 @@
+author = "Muppet1856";
+onLoadName = "Recovery Team - Native Precision Flight Test";
+onLoadMission = "Exercises a Huron approach and precision hover without forcing position or velocity.";
+
+disabledAI = 0;
+joinUnassigned = 0;
+respawn = 0;
+
+class Header
+{
+  gameType = Coop;
+  minPlayers = 1;
+  maxPlayers = 1;
+};

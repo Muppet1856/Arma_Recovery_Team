@@ -8,10 +8,10 @@ params [
 private _requestOwner = if (isNull _caller) then { -1 } else { owner _caller };
 private _notify = {
   params ["_message"];
-  if (_requestOwner isEqualTo 2) then {
+  if (!isNull _caller && {hasInterface} && {local _caller}) then {
     [_message] call RT_fnc_notify;
   } else {
-    if (_requestOwner > 2) then {
+    if (_requestOwner > 0) then {
       [_message] remoteExecCall ["RT_fnc_notify", _requestOwner];
     };
   };
@@ -62,4 +62,13 @@ _queue pushBack _wreck;
 missionNamespace setVariable ["RT_WRECK_QUEUE", _queue];
 
 ["Recovery requested. Team is en route."] call _notify;
+if (!isNull _caller) then {
+  if (hasInterface && {local _caller}) then {
+    [_wreck, _caller] call RT_fnc_deployRequestSmoke;
+  } else {
+    if (_requestOwner > 0) then {
+      [_wreck, _caller] remoteExecCall ["RT_fnc_deployRequestSmoke", _requestOwner];
+    };
+  };
+};
 [] spawn RT_fnc_processQueue;

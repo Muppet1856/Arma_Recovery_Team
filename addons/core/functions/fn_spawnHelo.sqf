@@ -116,4 +116,12 @@ if ((units _teamGroup) isEqualTo []) exitWith {
 };
 
 _heli flyInHeight RT_CRUISE_ALT;
+diag_log format [
+  "[RT] Spawned %1 at %2 for wreck at %3; base=%4, side=%5.",
+  _heliType,
+  getPosATL _heli,
+  _targetPos,
+  _basePos,
+  _effectiveSide
+];
 [_heli, _heliGroup, _teamGroup, _basePos, _effectiveSide]

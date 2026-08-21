@@ -1,0 +1,59 @@
+version = 12;
+
+class Mission
+{
+  addOns[] =
+  {
+    "A3_Characters_F",
+    "A3_Characters_F_BLUFOR",
+    "A3_Map_Stratis"
+  };
+  addOnsAuto[] =
+  {
+    "A3_Characters_F",
+    "A3_Characters_F_BLUFOR",
+    "A3_Map_Stratis"
+  };
+  randomSeed = 1856;
+
+  class Intel
+  {
+    briefingName = "Recovery Team - Native Precision Flight Test";
+    timeOfChanges = 1800.0002;
+    startWeather = 0;
+    startWind = 0;
+    startWaves = 0;
+    forecastWeather = 0;
+    forecastWind = 0;
+    forecastWaves = 0;
+    forecastLightnings = 0;
+    year = 2035;
+    month = 6;
+    day = 24;
+    hour = 12;
+    minute = 0;
+  };
+
+  class Groups
+  {
+    items = 1;
+    class Item0
+    {
+      side = "WEST";
+      class Vehicles
+      {
+        items = 1;
+        class Item0
+        {
+          position[] = {2006.13, 20, 5786.72};
+          azimut = 216;
+          id = 0;
+          side = "WEST";
+          vehicle = "B_Soldier_F";
+          player = "PLAYER COMMANDER";
+          skill = 1;
+        };
+      };
+    };
+  };
+};

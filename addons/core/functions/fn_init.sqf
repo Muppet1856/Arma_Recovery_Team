@@ -6,9 +6,9 @@ if (isNil "RT_ENABLE_FASTROPE") then { RT_ENABLE_FASTROPE = true; };
 if (isNil "RT_USE_AUTOSCAN") then { RT_USE_AUTOSCAN = false; };
 if (isNil "RT_AUTOSCAN_INTERVAL") then { RT_AUTOSCAN_INTERVAL = 60; };
 if (isNil "RT_WRECK_RETENTION") then { RT_WRECK_RETENTION = 900; };
-if (isNil "RT_DELETE_WRECK_ON_RTB") then { RT_DELETE_WRECK_ON_RTB = true; };
+if (isNil "RT_RECOVERY_MODE") then { RT_RECOVERY_MODE = "RESPAWN"; };
 
-if (isNil "RT_HOVER_ALT") then { RT_HOVER_ALT = 18; };
+if (isNil "RT_HOVER_ALT") then { RT_HOVER_ALT = 15; };
 if (isNil "RT_CRUISE_ALT") then { RT_CRUISE_ALT = 60; };
 if (isNil "RT_LIFT_ALT") then { RT_LIFT_ALT = 40; };
 if (isNil "RT_APPROACH_SLOW") then { RT_APPROACH_SLOW = true; };
