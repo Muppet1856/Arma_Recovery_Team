@@ -20,7 +20,7 @@ private _smokeAmmo = "";
 } forEach magazines _caller;
 
 if (_smokeMagazine isEqualTo "") exitWith {
-  diag_log "[RT] Recovery request accepted; caller had no smoke grenade to deploy.";
+  ["[RT] Recovery request accepted; caller had no smoke grenade to deploy."] call RT_fnc_debugLog;
   false
 };
 
@@ -35,10 +35,10 @@ if (isNull _smoke) exitWith {
 };
 
 _smoke setVelocity [0, 0, 0];
-diag_log format [
+[format [
   "[RT] Caller deployed request smoke: magazine=%1, ammo=%2, wreck=%3.",
   _smokeMagazine,
   _smokeAmmo,
   _wreck
-];
+]] call RT_fnc_debugLog;
 true

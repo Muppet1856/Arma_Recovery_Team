@@ -1,3 +1,3 @@
 name = "Recovery Team";
 author = "Muppet1856";
-version = "1.9.10";
+version = "1.10.0";

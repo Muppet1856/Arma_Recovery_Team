@@ -3,16 +3,22 @@
   These values are used only when CBA is not loaded.
 */
 RT_ENABLE_FASTROPE       = true;
+// Keep the recovery helicopter airborne throughout team operations.
+RT_ALLOW_LANDING_FALLBACK = false;
+// Detailed phase/controller telemetry. Keep false for normal deployment.
+RT_DEBUG_LOGGING         = false;
 RT_USE_AUTOSCAN          = false;
 RT_AUTOSCAN_INTERVAL     = 60;
 RT_WRECK_RETENTION       = 900;
 // "RESPAWN": depart with and delete the wreck for mission respawn.
-// "REPAIR": return the wreck to mrk_recovery_base and repair it automatically.
+// "REPAIR": return the wreck to RT_Helicopter_Rally_Marker and repair it.
+// Without the rally marker, every call uses off-map RESPAWN behavior.
 RT_RECOVERY_MODE         = "RESPAWN";
 
-// Native AI hover command. Keep below 10 so helicopter collision avoidance
-// does not force a much higher altitude shelf near the target.
-RT_HOVER_ALT             = 9.9;
+// ACE deployAI uses 34.5 m ropes by default. A 30 m native-AI recovery hover
+// leaves rope margin while keeping the Huron above terrain and canopy. Native
+// sling hookup remains on the same shelf.
+RT_HOVER_ALT             = 30;
 RT_CRUISE_ALT            = 60;
 RT_LIFT_ALT              = 40;
 RT_APPROACH_SLOW         = true;
@@ -25,7 +31,9 @@ RT_HELI_CLASS            = "B_Heli_Transport_03_F";
 RT_TEAM_CLASS            = "B_engineer_F";
 RT_TEAM_SIZE             = 4;
 RT_SIDE                  = west;
-RT_BASE_MARKER           = "mrk_recovery_base";
+RT_BASE_MARKER           = "RT_Helicopter_Rally_Marker";
+// Optional. When absent, ready personnel sit beside the rally marker.
+RT_READY_ROOM_MARKER     = "RT_Ready_Room_Marker";
 
 RT_AUTO_FACTION          = true;
 RT_HELI_CLASS_WEST       = "B_Heli_Transport_03_F";

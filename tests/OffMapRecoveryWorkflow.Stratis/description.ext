@@ -1,0 +1,14 @@
+author = "Muppet1856";
+onLoadName = "Recovery Team - Off-map Workflow Test";
+onLoadMission = "Validates markerless off-map spawn, recovery, loaded exit, and cleanup.";
+
+disabledAI = 0;
+joinUnassigned = 0;
+respawn = 0;
+
+class Header
+{
+  gameType = Coop;
+  minPlayers = 1;
+  maxPlayers = 1;
+};

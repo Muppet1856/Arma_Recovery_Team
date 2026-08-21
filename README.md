@@ -6,18 +6,24 @@ If the caller is carrying any smoke grenade, an accepted request consumes one an
 
 The server processes one FIFO recovery queue. Each operation:
 
-1. Selects a heavy recovery helicopter and recovery squad matching the requesting player's faction.
-2. Flies from the configured recovery base to a safe landing zone.
-3. Uses ACE Fastroping or Advanced Rappelling when available, otherwise lands safely.
+1. Dispatches the persistent rally-base aircraft, or spawns a faction-matched aircraft beyond the nearest map edge when no rally marker exists.
+2. Flies to a precision hover near the wreck.
+3. Uses ACE Fastroping or Advanced Rappelling to deploy the team without landing.
 4. Sends one engineer to rig the wreck while the rest of the squad forms a defensive perimeter.
-5. Holds the hover while the squad rigs the wreck, raises the team back aboard on ACE ropes, and then uses a native sling-load pickup. If rope ascent is unavailable, it lands at a separate pickup LZ.
-6. Either departs with and deletes the wreck for mission respawn, or returns it to the recovery base and repairs it automatically.
+5. Holds the hover while the squad rigs the wreck, raises the team back aboard on ACE ropes, and then uses a native sling-load pickup without touching down.
+6. Returns to the rally base, lands, and restores its crew to ready status; or exits beyond the playable map with the wreck and despawns in markerless mode.
 
 All flight and ground phases have timeouts. A destroyed or stuck helicopter fails only the current operation, makes the wreck requestable again, and allows the queue to continue.
 
 ## Mission setup
 
-Load `@RecoveryTeam` on the server and every client. For the best result, create a marker named `mrk_recovery_base` at the helicopter spawn and optional repair bay. If the marker is absent, the server selects a temporary base 1.5–2 km from the first requested wreck.
+Load `@RecoveryTeam` on the server and every client. The addon adds a `Recovery Team` marker category to Eden with `Recovery Team: Helicopter Rally` and `Recovery Team: Ready Room` marker types.
+
+For a persistent base, place the helicopter-rally marker and set its variable name exactly to `RT_Helicopter_Rally_Marker`. Its position and rotation define the parked helicopter's position and take-off/RTB heading. At server start, one Huron is created on the ground with its engine off. Its AI flight crew and engineers wait outside the aircraft, board when the FIFO queue dispatches them, return after each recovery, land at the marker, and resume their ready state. The aircraft is locked against player use and ejects any unit not created as part of the Recovery Team.
+
+Optionally place the ready-room marker with variable name `RT_Ready_Room_Marker`. Personnel wait there on generated chairs. If it is absent, the addon creates the ready area beside the helicopter-rally marker.
+
+If `RT_Helicopter_Rally_Marker` is absent, no idle aircraft or personnel are created. Each recovery aircraft spawns 750 metres beyond the nearest map edge, flies the mission, carries the wreck back beyond the playable area, and despawns there. Markerless mode always uses the mission-respawn outcome because there is no repair bay.
 
 Requests are available through:
 
@@ -25,7 +31,7 @@ Requests are available through:
 - The optional CBA keybind, unbound by default.
 - `Call Recovery (Nearest Wreck)` under the Recovery Team Eden/Zeus module category.
 
-ACE Fastroping, Advanced Rappelling, and CBA are optional. Fast-rope insertion separates the high approach from a native low-hover capture. The controller steers the AI pilot with movement, altitude, and speed commands, then stops the pilot inside a measured terminal box. It never freezes or translates the helicopter with forced position or velocity changes, so the engine, rotors, and flight model remain active. The low-hover command is configurable from 7.5–9.9 m; measured ATL height varies by terrain and airframe. Without a fast-rope mod—or if the precision hover cannot be established—the helicopter lands before deploying the team.
+ACE Fastroping or Advanced Rappelling is required for the default hover-only workflow; CBA is optional. Fast-rope insertion separates the high approach from a native recovery-hover capture. The controller steers the AI pilot with movement, altitude, and speed commands, then holds a low-speed movement task inside a measured terminal box. It never freezes or translates the helicopter with forced position or velocity changes, so the engine, rotors, and flight model remain active. The recovery hover is configurable from 24–32 m and defaults to 30 m. ACE AI deployment uses 34.5 m ropes by default, and team ascent explicitly uses 36 m ropes, leaving useful terrain and canopy clearance. Native sling hookup remains on the same shelf. Measured height and vertical speed trigger a temporary native descent-arrest command before the hover is accepted. If rope insertion or recovery cannot complete, the call fails and cleans up instead of landing. The legacy `RT_ALLOW_LANDING_FALLBACK` option can explicitly restore landing fallback when required by another mission.
 
 ### Strict remote-execution whitelists
 
@@ -42,6 +48,7 @@ class CfgRemoteExec
     class RT_fnc_addWreckAction { allowedTargets = 0; jip = 1; };
     class RT_fnc_deployRequestSmoke { allowedTargets = 1; jip = 0; };
     class RT_fnc_extinguishWreckVisuals { allowedTargets = 0; jip = 0; };
+    class RT_fnc_enforceVehicleAccess { allowedTargets = 0; jip = 0; };
     class RT_fnc_notify { allowedTargets = 1; jip = 0; };
   };
 };
@@ -55,7 +62,7 @@ When CBA is loaded, use `Options → Addon Options → Recovery Team`. CBA setti
 
 Without CBA, edit `userconfig/RT/RT_settings.sqf`. Copy `userconfig` beside the Arma executable if your launcher or server does not preserve the `@RecoveryTeam` folder name.
 
-Important settings include faction-specific classes, base marker, team size, wreck retention, flight altitudes, per-phase timeouts, sling fallback, and the `Outcome → Recovery Outcome` selector for mission-respawn or automatic repair-bay mode.
+Important settings include faction-specific classes, rally and ready-room marker names, team size, wreck retention, flight altitudes, per-phase timeouts, sling fallback, the default-off target-area landing fallback, and the `Outcome → Recovery Outcome` selector for mission-respawn or automatic repair-bay mode. `Diagnostics → Enable Debug Logging` writes detailed recovery phase and flight-controller telemetry to the server RPT; it defaults off and should normally stay off outside test sessions. Critical failures remain logged when it is disabled.
 
 ## Building
 
@@ -84,4 +91,4 @@ On a Windows Arma installation, run `tools/run_precision_flight_test.ps1`. It bu
 
 ## Version
 
-Current source version: **1.9.10**. Keep `mod.cpp`, `addons/core/config.cpp`, and `addons/core/script_version.hpp` synchronized when releasing a new version.
+Current source version: **1.10.0**. Keep `mod.cpp`, `addons/core/config.cpp`, and `addons/core/script_version.hpp` synchronized when releasing a new version.

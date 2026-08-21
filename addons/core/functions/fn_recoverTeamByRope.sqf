@@ -6,35 +6,82 @@
 if (!isServer) exitWith { false };
 params [
   ["_heli", objNull, [objNull]],
-  ["_teamGroup", grpNull, [grpNull]],
-  ["_hoverPos", [0, 0, 9.9], [[]], 3],
-  ["_hoverHeight", 9.9, [0]]
+  ["_team", [], [[], grpNull]],
+  ["_hoverPos", [0, 0, 30], [[]], 3],
+  ["_hoverHeight", 30, [0]]
 ];
+
+private _teamUnits = if (_team isEqualType grpNull) then {
+  if (isNull _team) then {[]} else {units _team}
+} else {
+  +_team
+};
 
 if (
   isNull _heli ||
-  {isNull _teamGroup} ||
+  {_teamUnits isEqualTo []} ||
   {!alive _heli} ||
   {isNil "ace_fastroping_fnc_deployRopes"} ||
   {isNil "ace_fastroping_fnc_cutRopes"}
 ) exitWith { false };
 
-private _survivors = (units _teamGroup) select {
+private _survivors = _teamUnits select {
   alive _x && {vehicle _x isEqualTo _x}
 };
 if (_survivors isEqualTo []) exitWith { false };
 
 private _pilot = effectiveCommander _heli;
+private _hoverTarget = +_hoverPos;
+_hoverTarget set [2, 0];
 if (!isNull _pilot) then {
-  doStop _pilot;
+  _pilot enableAI "MOVE";
+  _pilot doMove _hoverTarget;
 };
-private _nativeHoverHeight = ((_hoverHeight min 9.9) max 7.5);
+// Keep rope ascent on the same shelf accepted by the insertion controller. A
+// higher native shelf command arrests any renewed sink without forcing flight.
+private _nativeHoverHeight = ((_hoverHeight min 32) max 10);
+private _minimumHoldHeight = ((_nativeHoverHeight - 2.5) max 7.25);
+private _descentArrestHeight = ((_nativeHoverHeight + 10) min 45);
 private _lastHoldCommand = -1;
+private _ropeDescentArrest = false;
 private _holdHover = {
   if (!isNull _heli && {alive _heli}) then {
     _heli engineOn true;
-    if ((diag_tickTime - _lastHoldCommand) >= 2) then {
-      _heli flyInHeight [_nativeHoverHeight, true];
+    if ((diag_tickTime - _lastHoldCommand) >= 0.5) then {
+      if (!isNull _pilot) then {
+        _pilot enableAI "MOVE";
+        _pilot doMove _hoverTarget;
+      };
+      private _position = getPosATL _heli;
+      private _verticalSpeed = (velocity _heli) # 2;
+      if (
+        !_ropeDescentArrest &&
+        {(_position # 2) < (_nativeHoverHeight - 0.9)} &&
+        {_verticalSpeed < -0.5 || {(_position # 2) < _minimumHoldHeight}}
+      ) then {
+        _ropeDescentArrest = true;
+        [format [
+          "[RT] Rope hold descent arrest started at %1m ATL, verticalSpeed=%2m/s.",
+          (_position # 2) toFixed 2,
+          _verticalSpeed toFixed 2
+        ]] call RT_fnc_debugLog;
+      };
+      if (
+        _ropeDescentArrest &&
+        {(_position # 2) >= (_nativeHoverHeight + 0.1)} &&
+        {_verticalSpeed >= -0.4}
+      ) then {
+        _ropeDescentArrest = false;
+        [format [
+          "[RT] Rope hold descent arrested at %1m ATL.",
+          (_position # 2) toFixed 2
+        ]] call RT_fnc_debugLog;
+      };
+      private _holdHeight = [
+        _nativeHoverHeight,
+        _descentArrestHeight
+      ] select _ropeDescentArrest;
+      _heli flyInHeight [_holdHeight, true];
       _heli limitSpeed 3;
       _lastHoldCommand = diag_tickTime;
     };
@@ -47,7 +94,8 @@ if (_existingRopes isNotEqualTo []) then {
   uiSleep 0.5;
 };
 
-[_heli, objNull, "ACE_rope15"] call ace_fastroping_fnc_deployRopes;
+private _recoveryRopeClass = "ACE_rope36";
+[_heli, objNull, _recoveryRopeClass] call ace_fastroping_fnc_deployRopes;
 private _deadline = diag_tickTime + 5;
 waitUntil {
   uiSleep 0.1;
@@ -58,33 +106,51 @@ waitUntil {
 
 private _ropes = _heli getVariable ["ace_fastroping_deployedRopes", []];
 if (_ropes isEqualTo []) exitWith {
-  diag_log "[RT] Rope recovery unavailable: ACE did not deploy ascent ropes.";
+  ["[RT] Rope recovery unavailable: ACE did not deploy ascent ropes."] call RT_fnc_debugLog;
   false
 };
 
-private _rallyPos = +_hoverPos;
+// Use the live aircraft position rather than the insertion snapshot. ACE rope
+// deployment can shift the Huron horizontally while the team is rigging.
+private _rallyPos = getPosATL _heli;
 _rallyPos set [2, 0];
 {
+  unassignVehicle _x;
+  _x enableAI "MOVE";
   _x setUnitPos "UP";
   _x doMove _rallyPos;
 } forEach _survivors;
 
-_deadline = diag_tickTime + 60;
+private _lastRallyOrder = diag_tickTime;
+_deadline = diag_tickTime + 90;
 waitUntil {
   uiSleep 0.1;
   call _holdHover;
-  (_survivors findIf {alive _x && {(_x distance2D _rallyPos) > 7}}) < 0 ||
+  if ((diag_tickTime - _lastRallyOrder) >= 2) then {
+    _rallyPos = getPosATL _heli;
+    _rallyPos set [2, 0];
+    {
+      if (alive _x && {vehicle _x isEqualTo _x}) then {
+        _x doMove _rallyPos;
+      };
+    } forEach _survivors;
+    _lastRallyOrder = diag_tickTime;
+  };
+  (_survivors findIf {alive _x && {(_x distance2D _rallyPos) > 12}}) < 0 ||
   {diag_tickTime > _deadline}
 };
 
-if ((_survivors findIf {alive _x && {(_x distance2D _rallyPos) > 9}}) >= 0) exitWith {
+if ((_survivors findIf {alive _x && {(_x distance2D _rallyPos) > 20}}) >= 0) exitWith {
   [_heli] call ace_fastroping_fnc_cutRopes;
-  diag_log "[RT] Rope recovery aborted: the team could not reach the ascent point.";
+  [format [
+    "[RT] Rope recovery aborted: the team could not reach the ascent envelope; distances=%1.",
+    _survivors apply {round (_x distance2D _rallyPos)}
+  ]] call RT_fnc_debugLog;
   false
 };
 
-diag_log format ["[RT] Rope ascent started for %1 personnel.", count _survivors];
-private _climbDistance = ((_hoverHeight - 1.5) max 8) min 16;
+[format ["[RT] Rope ascent started for %1 personnel.", count _survivors]] call RT_fnc_debugLog;
+private _climbDistance = ((_nativeHoverHeight - 1.5) max 8) min 34;
 {
   private _unit = _x;
   if (alive _unit && {vehicle _unit isEqualTo _unit}) then {
@@ -125,10 +191,10 @@ call _holdHover;
 private _recovered =
   alive _heli &&
   {(_survivors findIf {alive _x && {vehicle _x isNotEqualTo _heli}}) < 0};
-diag_log format [
+[format [
   "[RT] Rope ascent completed: recovered=%1, aboard=%2/%3.",
   _recovered,
   {_x in _heli} count _survivors,
   count _survivors
-];
+]] call RT_fnc_debugLog;
 _recovered

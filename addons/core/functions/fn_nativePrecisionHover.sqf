@@ -1,5 +1,5 @@
 /*
-  Moves an AI-flown helicopter into a stable low hover without forcing vehicle
+  Moves an AI-flown helicopter into a stable hover without forcing vehicle
   position, velocity, or orientation. Returns:
 
   [success, achievedPositionATL, minimumDistance, maximumCaptureDrift, commandedHeight]
@@ -9,7 +9,7 @@ if (!isServer) exitWith { [false, [0, 0, 0], -1, -1, -1] };
 params [
   ["_heli", objNull, [objNull]],
   ["_targetPos", [0, 0, 0], [[]], 3],
-  ["_requestedHeight", 9.9, [0]],
+  ["_requestedHeight", 30, [0]],
   ["_timeout", 120, [0]],
   ["_captureRadius", 12, [0]],
   ["_label", "precision hover", [""]]
@@ -28,13 +28,26 @@ private _group = group _pilot;
 private _target = +_targetPos;
 _target set [2, 0];
 
-// Arma 3 collision avoidance can hold rotary aircraft in a 20-35 m shelf for
-// flyInHeight values >= 10. A sub-10 command retains the native flight model
-// but allows the pilot to establish the low hover needed for rope operations.
-private _commandedHeight = ((_requestedHeight min 9.9) max 7.5);
-private _radius = (_captureRadius max 8) min 20;
-private _stopRadius = _radius + 4;
+// Fast-rope insertion uses ACE's 34.5 m default ropes from a 30 m shelf. The
+// native sling command can also hook up from that shelf, so support the full
+// requested envelope instead of forcing either phase below 10 m.
+private _commandedHeight = ((_requestedHeight min 32) max 7);
+private _minimumMeasuredATL = ((_commandedHeight - 2.5) max 7.25);
+private _maximumMeasuredATL = _commandedHeight + 3;
+private _descentArrestHeight = ((_commandedHeight + 10) min 45);
+private _radius = (_captureRadius max 8) min 30;
+// The Huron needs roughly one airframe length to brake without a low-level
+// orbit. Callers retain separate insertion and sling envelopes through the
+// base capture radius.
+private _stopRadius = _radius + 15;
 private _startPos = getPosATL _heli;
+private _startDistance = _heli distance2D _target;
+// A helicopter handed over from landing/team recovery can already be just
+// outside the normal terminal gate. Widen that first gate slightly and keep
+// the initial speed low so a close pickup cannot begin a large circling pass.
+if (_startDistance <= (_stopRadius + 6)) then {
+  _stopRadius = _stopRadius + 6;
+};
 private _approachDelta = _target vectorDiff _startPos;
 private _approachDirection = if ((_heli distance2D _target) < 1) then {
   [sin (getDir _heli), cos (getDir _heli), 0]
@@ -49,12 +62,18 @@ _heli land "NONE";
 _pilot enableAI "MOVE";
 _group setSpeedMode "LIMITED";
 _pilot doMove _throughPos;
-_heli limitSpeed 90;
+_heli limitSpeed ([90, 5] select (_startDistance <= 40));
 
 private _deadline = diag_tickTime + (_timeout max 30);
 private _lastControlUpdate = -1;
 private _captureCommanded = false;
 private _captureOrigin = [0, 0, 0];
+private _captureAim = +_target;
+private _lastCaptureMoveCommand = -1;
+private _horizontalCentered = false;
+private _horizontalCenteredSince = -1;
+private _descentStage = 0;
+private _descentStageStableSince = -1;
 private _stableSince = -1;
 private _minimumDistance = 1e9;
 private _maximumCaptureDrift = 0;
@@ -63,15 +82,15 @@ private _approachAttempt = 1;
 private _passMinimumDistance = 1e9;
 private _lastApproachCommand = diag_tickTime;
 
-diag_log format [
-  "[RT] Native %1 started: helicopter=%2, from=%3, target=%4, commandedHeight=%5m, captureRadius=%6m.",
+[format [
+  "[RT] Native %1 started: helicopter=%2, from=%3, target=%4, forcedHeight=%5m, captureRadius=%6m.",
   _label,
   typeOf _heli,
   _startPos,
   _target,
   _commandedHeight,
   _radius
-];
+]] call RT_fnc_debugLog;
 
 waitUntil {
   uiSleep 0.1;
@@ -97,12 +116,15 @@ waitUntil {
     } else {
       if (_distance > 120) then {
         _speedLimit = 55;
-        _desiredHeight = 30;
+        _desiredHeight = 45;
       } else {
         if (_distance > 80) then {
           _speedLimit = 30;
-          _desiredHeight = 20;
+          _desiredHeight = 45;
         } else {
+          // Stay well above the terrain and canopy until the Huron is centered
+          // over the verified hover point. Low descent begins vertically.
+          _desiredHeight = 45;
           if (_distance > 40) then {
             _speedLimit = 12;
           } else {
@@ -142,34 +164,131 @@ waitUntil {
       _approachAttempt = _approachAttempt + 1;
       _passMinimumDistance = _distance;
       _lastApproachCommand = _now;
-      diag_log format [
+      [format [
         "[RT] Native %1 reacquiring after missed pass: attempt=%2, position=%3, distance=%4m, nextThroughPoint=%5.",
         _label,
         _approachAttempt,
         _pos,
         _distance toFixed 2,
         _throughPos
-      ];
+      ]] call RT_fnc_debugLog;
     };
 
     // Begin native braking immediately on entering the terminal gate. Speed
     // is reduced well before this point; an additional speed condition here
     // can still let a heavy airframe cross the gate before Arma applies it.
     if (_distance <= _stopRadius) then {
-      doStop _pilot;
+      private _captureDelta = _target vectorDiff _pos;
+      private _captureDirection = if (_distance < 1) then {
+        _approachDirection
+      } else {
+        vectorNormalized [_captureDelta # 0, _captureDelta # 1, 0]
+      };
+      // Arma's heavy-helicopter AI normally declares a doMove point complete
+      // roughly 60 m early. Aim beyond the verified hover point so the physical
+      // aircraft centers over it before beginning the vertical descent.
+      _captureAim = _target vectorAdd (_captureDirection vectorMultiply 60);
+      _captureAim set [2, 0];
+      _pilot doMove _captureAim;
       _captureCommanded = true;
       _captureOrigin = +_pos;
-      diag_log format [
-        "[RT] Native %1 captured: position=%2, distance=%3m, horizontalSpeed=%4m/s, verticalSpeed=%5m/s.",
+      _lastCaptureMoveCommand = _now;
+      [format [
+        "[RT] Native %1 captured: position=%2, distance=%3m, horizontalSpeed=%4m/s, verticalSpeed=%5m/s, centeringAim=%6.",
         _label,
         _pos,
         _distance toFixed 2,
         _horizontalSpeed toFixed 2,
-        _verticalSpeed toFixed 2
-      ];
+        _verticalSpeed toFixed 2,
+        _captureAim
+      ]] call RT_fnc_debugLog;
     };
   } else {
     _maximumCaptureDrift = _maximumCaptureDrift max (_heli distance2D _captureOrigin);
+  };
+
+  // Center at a native 45 m shelf before descending. This prevents a Huron
+  // that normally stops one airframe short from descending into terrain or
+  // canopy beside an otherwise clear insertion point.
+  if (_captureCommanded) then {
+    _speedLimit = [5, 3] select _horizontalCentered;
+    if ((_now - _lastCaptureMoveCommand) >= 2) then {
+      _pilot enableAI "MOVE";
+      _pilot doMove _captureAim;
+      _lastCaptureMoveCommand = _now;
+    };
+    if (!_horizontalCentered) then {
+      _desiredHeight = 45;
+      private _centeredNow =
+        _distance <= _radius &&
+        {_horizontalSpeed <= 3};
+      if (_centeredNow) then {
+        if (_horizontalCenteredSince < 0) then {
+          _horizontalCenteredSince = _now;
+        };
+        if ((_now - _horizontalCenteredSince) >= 1) then {
+          _horizontalCentered = true;
+          _descentStage = 0;
+          _descentStageStableSince = -1;
+          [format [
+            "[RT] Native %1 horizontally centered: position=%2, distance=%3m, height=%4m; beginning vertical descent.",
+            _label,
+            _pos,
+            _distance toFixed 2,
+            (_pos # 2) toFixed 2
+          ]] call RT_fnc_debugLog;
+        };
+      } else {
+        _horizontalCenteredSince = -1;
+      };
+    } else {
+      if (_descentStage isEqualTo 0) then {
+        _desiredHeight = _commandedHeight;
+        if ((_pos # 2) <= (_commandedHeight + 8) && {_verticalSpeed < -1.2}) then {
+          _descentStage = 1;
+          _descentStageStableSince = -1;
+          [format [
+            "[RT] Native %1 descent arrest started at %2m ATL, verticalSpeed=%3m/s.",
+            _label,
+            (_pos # 2) toFixed 2,
+            _verticalSpeed toFixed 2
+          ]] call RT_fnc_debugLog;
+        } else {
+          if ((_pos # 2) <= _maximumMeasuredATL && {abs _verticalSpeed <= 0.5}) then {
+            _descentStage = 2;
+          };
+        };
+      };
+      if (_descentStage isEqualTo 1) then {
+        _desiredHeight = _descentArrestHeight;
+        private _descentArrested =
+          (_pos # 2) >= (_commandedHeight + 0.25) && {_verticalSpeed >= -0.4};
+        if (_descentArrested) then {
+          if (_descentStageStableSince < 0) then {
+            _descentStageStableSince = _now;
+          };
+          if ((_now - _descentStageStableSince) >= 1) then {
+            _descentStage = 2;
+            _descentStageStableSince = -1;
+            [format [
+              "[RT] Native %1 descent arrested at %2m ATL, verticalSpeed=%3m/s; resuming terminal hover.",
+              _label,
+              (_pos # 2) toFixed 2,
+              _verticalSpeed toFixed 2
+            ]] call RT_fnc_debugLog;
+          };
+        } else {
+          _descentStageStableSince = -1;
+        };
+      };
+      if (_descentStage isEqualTo 2) then {
+        _desiredHeight = _commandedHeight;
+        if ((_pos # 2) < _minimumMeasuredATL && {_verticalSpeed < -0.5}) then {
+          _descentStage = 1;
+          _descentStageStableSince = -1;
+        };
+      };
+    };
   };
 
   private _controlInterval = [1, 0.25] select (_distance <= 100);
@@ -182,8 +301,11 @@ waitUntil {
 
   private _stable =
     _captureCommanded &&
-    {_distance <= _stopRadius} &&
-    {abs ((_pos # 2) - _commandedHeight) <= 3} &&
+    {_horizontalCentered} &&
+    {_descentStage >= 2} &&
+    {_distance <= _radius} &&
+    {(_pos # 2) >= _minimumMeasuredATL} &&
+    {(_pos # 2) <= _maximumMeasuredATL} &&
     {_horizontalSpeed <= 1.5} &&
     {abs _verticalSpeed <= 1};
   if (_stable) then {
@@ -204,17 +326,20 @@ if (!_success) then {
   _pilot enableAI "MOVE";
   private _maxSpeed = getNumber (configOf _heli >> "maxSpeed");
   _heli limitSpeed (2 * _maxSpeed);
-  diag_log format [
-    "[RT] Native %1 failed: position=%2, distance=%3m, minimumDistance=%4m, velocity=%5, engineOn=%6.",
+  [format [
+    "[RT] Native %1 failed: position=%2, distance=%3m, minimumDistance=%4m, velocity=%5, engineOn=%6, canMove=%7, damage=%8, hitPointDamage=%9.",
     _label,
     getPosATL _heli,
     (_heli distance2D _target) toFixed 2,
     _minimumDistance toFixed 2,
     velocity _heli,
-    isEngineOn _heli
-  ];
+    isEngineOn _heli,
+    canMove _heli,
+    damage _heli,
+    getAllHitPointsDamage _heli
+  ]] call RT_fnc_debugLog;
 } else {
-  diag_log format [
+  [format [
     "[RT] Native %1 stable: position=%2, distance=%3m, minimumDistance=%4m, maximumCaptureDrift=%5m, engineOn=%6.",
     _label,
     getPosATL _heli,
@@ -222,7 +347,7 @@ if (!_success) then {
     _minimumDistance toFixed 2,
     _maximumCaptureDrift toFixed 2,
     isEngineOn _heli
-  ];
+  ]] call RT_fnc_debugLog;
 };
 
 [

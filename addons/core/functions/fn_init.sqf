@@ -3,12 +3,14 @@
   Establishes defaults and owns all queue/tagging state on the server.
 */
 if (isNil "RT_ENABLE_FASTROPE") then { RT_ENABLE_FASTROPE = true; };
+if (isNil "RT_ALLOW_LANDING_FALLBACK") then { RT_ALLOW_LANDING_FALLBACK = false; };
+if (isNil "RT_DEBUG_LOGGING") then { RT_DEBUG_LOGGING = false; };
 if (isNil "RT_USE_AUTOSCAN") then { RT_USE_AUTOSCAN = false; };
 if (isNil "RT_AUTOSCAN_INTERVAL") then { RT_AUTOSCAN_INTERVAL = 60; };
 if (isNil "RT_WRECK_RETENTION") then { RT_WRECK_RETENTION = 900; };
 if (isNil "RT_RECOVERY_MODE") then { RT_RECOVERY_MODE = "RESPAWN"; };
 
-if (isNil "RT_HOVER_ALT") then { RT_HOVER_ALT = 15; };
+if (isNil "RT_HOVER_ALT") then { RT_HOVER_ALT = 30; };
 if (isNil "RT_CRUISE_ALT") then { RT_CRUISE_ALT = 60; };
 if (isNil "RT_LIFT_ALT") then { RT_LIFT_ALT = 40; };
 if (isNil "RT_APPROACH_SLOW") then { RT_APPROACH_SLOW = true; };
@@ -21,7 +23,8 @@ if (isNil "RT_HELI_CLASS") then { RT_HELI_CLASS = "B_Heli_Transport_03_F"; };
 if (isNil "RT_TEAM_CLASS") then { RT_TEAM_CLASS = "B_engineer_F"; };
 if (isNil "RT_TEAM_SIZE") then { RT_TEAM_SIZE = 4; };
 if (isNil "RT_SIDE") then { RT_SIDE = west; };
-if (isNil "RT_BASE_MARKER") then { RT_BASE_MARKER = "mrk_recovery_base"; };
+if (isNil "RT_BASE_MARKER") then { RT_BASE_MARKER = "RT_Helicopter_Rally_Marker"; };
+if (isNil "RT_READY_ROOM_MARKER") then { RT_READY_ROOM_MARKER = "RT_Ready_Room_Marker"; };
 
 if (isNil "RT_AUTO_FACTION") then { RT_AUTO_FACTION = true; };
 if (isNil "RT_HELI_CLASS_WEST") then { RT_HELI_CLASS_WEST = "B_Heli_Transport_03_F"; };
@@ -50,9 +53,9 @@ if (!isClass (configFile >> "CfgPatches" >> "cba_main")) then {
   private _settingsIndex = _settingsPaths findIf { fileExists _x };
   if (_settingsIndex >= 0) then {
     call compile preprocessFileLineNumbers (_settingsPaths # _settingsIndex);
-    diag_log format ["[RT] Settings loaded from %1.", _settingsPaths # _settingsIndex];
+    [format ["[RT] Settings loaded from %1.", _settingsPaths # _settingsIndex]] call RT_fnc_debugLog;
   } else {
-    diag_log "[RT] No userconfig found; using built-in defaults.";
+    ["[RT] No userconfig found; using built-in defaults."] call RT_fnc_debugLog;
   };
 };
 
@@ -60,6 +63,9 @@ missionNamespace setVariable ["RT_WRECK_QUEUE", []];
 missionNamespace setVariable ["RT_WRECK_TAGGED", []];
 missionNamespace setVariable ["RT_ACTIVE_WRECK", objNull];
 missionNamespace setVariable ["RT_ACTIVE_PROC", false];
+missionNamespace setVariable ["RT_BASE_MODE", "PENDING", true];
+missionNamespace setVariable ["RT_BASE_INITIALIZING", false];
+missionNamespace setVariable ["RT_PERSISTENT_ASSET", []];
 
 addMissionEventHandler ["EntityKilled", {
   params ["_killed"];
@@ -85,4 +91,12 @@ addMissionEventHandler ["EntityKilled", {
   };
 };
 
-diag_log "[RT] Recovery Team server state initialized.";
+// Editor markers are available once the mission has started. A rally marker
+// creates the parked persistent aircraft immediately; its absence selects the
+// off-map disposable workflow without creating an idle vehicle.
+[] spawn {
+  waitUntil { uiSleep 0.1; time > 0 };
+  [] call RT_fnc_initializeBase;
+};
+
+["[RT] Recovery Team server state initialized."] call RT_fnc_debugLog;

@@ -10,7 +10,7 @@ class CfgPatches
     requiredAddons[] = {"A3_Modules_F"};
     units[] = {"RT_Module_CallRecovery"};
     weapons[] = {};
-    version = "1.9.10";
+    version = "1.10.0";
     versionAr[] = {MAJOR, MINOR, PATCHLVL};
   };
 };
@@ -25,6 +25,7 @@ class CfgFunctions
       file = "\rt\addons\core\functions";
       class registerSettings { preInit = 1; };
       class init { postInit = 1; };
+      class debugLog {};
       class addWreckAction {};
       class deployRequestSmoke {};
       class extinguishWreckVisuals {};
@@ -34,6 +35,10 @@ class CfgFunctions
       class recoverWreck {};
       class recoverTeamByRope {};
       class nativePrecisionHover {};
+      class initializeBase {};
+      class dispatchBaseAsset {};
+      class returnBaseAsset {};
+      class enforceVehicleAccess {};
       class spawnHelo {};
       class cleanup {};
       class tryFastRope {};
@@ -107,5 +112,46 @@ class CfgVehicles
     {
       description = "Requests recovery for the nearest destroyed vehicle within the given radius.";
     };
+  };
+};
+
+class CfgMarkerClasses
+{
+  class RT_Markers
+  {
+    displayName = "Recovery Team";
+  };
+};
+
+class CfgMarkers
+{
+  class Flag;
+
+  class RT_Helicopter_Rally: Flag
+  {
+    scope = 2;
+    name = "Recovery Team: Helicopter Rally";
+    icon = "\A3\ui_f\data\map\markers\nato\b_air.paa";
+    texture = "\A3\ui_f\data\map\markers\nato\b_air.paa";
+    color[] = {0.1, 0.45, 1, 1};
+    shadow = 1;
+    markerClass = "RT_Markers";
+    side = 1;
+    size = 32;
+    showEditorMarkerColor = 1;
+  };
+
+  class RT_Ready_Room: Flag
+  {
+    scope = 2;
+    name = "Recovery Team: Ready Room";
+    icon = "\A3\ui_f\data\map\markers\nato\b_hq.paa";
+    texture = "\A3\ui_f\data\map\markers\nato\b_hq.paa";
+    color[] = {0.1, 0.45, 1, 1};
+    shadow = 1;
+    markerClass = "RT_Markers";
+    side = 1;
+    size = 32;
+    showEditorMarkerColor = 1;
   };
 };

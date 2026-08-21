@@ -1,0 +1,14 @@
+author = "Muppet1856";
+onLoadName = "Recovery Team - Tanoa Ten Wreck Queue Test";
+onLoadMission = "Randomizes ten Tanoa wrecks, recovers five sequentially, then queues five simultaneous calls.";
+
+disabledAI = 0;
+joinUnassigned = 0;
+respawn = 0;
+
+class Header
+{
+  gameType = Coop;
+  minPlayers = 1;
+  maxPlayers = 1;
+};

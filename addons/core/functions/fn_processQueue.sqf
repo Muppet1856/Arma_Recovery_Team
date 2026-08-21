@@ -13,7 +13,7 @@ while { true } do {
   missionNamespace setVariable ["RT_ACTIVE_WRECK", _wreck];
   _wreck setVariable ["RT_recoveryState", "ACTIVE", true];
 
-  diag_log format ["[RT] Recovery started for %1 at %2.", typeOf _wreck, getPosWorld _wreck];
+  [format ["[RT] Recovery started for %1 at %2.", typeOf _wreck, getPosWorld _wreck]] call RT_fnc_debugLog;
   private _requestOwner = _wreck getVariable ["RT_requestOwner", -1];
   private _success = ([_wreck] call RT_fnc_recoverWreck) isEqualTo true;
 
@@ -31,7 +31,7 @@ while { true } do {
         ["Recovery completed."] remoteExecCall ["RT_fnc_notify", _requestOwner];
       };
     };
-    diag_log "[RT] Recovery completed.";
+    ["[RT] Recovery completed."] call RT_fnc_debugLog;
   } else {
     if (!isNull _wreck) then {
       _wreck setVariable ["RT_recoveryState", "FAILED", true];

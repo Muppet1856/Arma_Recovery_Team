@@ -1,0 +1,82 @@
+version = 12;
+
+class Mission
+{
+  addOns[] =
+  {
+    "A3_Characters_F",
+    "A3_Characters_F_BLUFOR",
+    "A3_Map_Tanoabuka",
+    "rt_core"
+  };
+  addOnsAuto[] =
+  {
+    "A3_Characters_F",
+    "A3_Characters_F_BLUFOR",
+    "A3_Map_Tanoabuka",
+    "rt_core"
+  };
+  randomSeed = 1856;
+
+  class Intel
+  {
+    briefingName = "Recovery Team - Tanoa Ten Wreck Queue Test";
+    timeOfChanges = 1800.0002;
+    startWeather = 0;
+    startWind = 0;
+    startWaves = 0;
+    forecastWeather = 0;
+    forecastWind = 0;
+    forecastWaves = 0;
+    forecastLightnings = 0;
+    year = 2035;
+    month = 6;
+    day = 24;
+    hour = 12;
+    minute = 0;
+  };
+
+  class Groups
+  {
+    items = 1;
+    class Item0
+    {
+      side = "WEST";
+      class Vehicles
+      {
+        items = 1;
+        class Item0
+        {
+          position[] = {6875, 0, 7350};
+          azimut = 12;
+          id = 0;
+          side = "WEST";
+          vehicle = "B_Soldier_F";
+          player = "PLAYER COMMANDER";
+          skill = 1;
+        };
+      };
+    };
+  };
+
+  class Markers
+  {
+    items = 2;
+    class Item0
+    {
+      position[] = {6942.61, 0, 7386.26};
+      name = "RT_Helicopter_Rally_Marker";
+      text = "Recovery Team Rally";
+      type = "RT_Helicopter_Rally";
+      angle = 12;
+    };
+    class Item1
+    {
+      position[] = {6907, 0, 7379};
+      name = "RT_Ready_Room_Marker";
+      text = "Recovery Team Ready Room";
+      type = "RT_Ready_Room";
+      angle = 12;
+    };
+  };
+};

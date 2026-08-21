@@ -38,10 +38,10 @@ private _deletedEmitters = 0;
   };
 } forEach _emitters;
 
-diag_log format [
+[format [
   "[RT] Wreck visuals extinguished locally: destructionEffects=%1, emitters=%2, wreck=%3.",
   count _effects,
   _deletedEmitters,
   _wreck
-];
+]] call RT_fnc_debugLog;
 true

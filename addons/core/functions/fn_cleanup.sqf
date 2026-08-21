@@ -41,11 +41,48 @@ if (!isNull _dummy) then {
   };
 } forEach _extras;
 
-private _teamUnits = [];
-if (!isNull _teamGroup) then {
-  _teamUnits = units _teamGroup;
+private _persistentAsset =
+  !isNull _heli &&
+  {_heli getVariable ["RT_isPersistentBaseAsset", false]};
+private _persistentReturned = false;
+if (_persistentAsset) then {
+  _persistentReturned =
+    alive _heli &&
+    {canMove _heli} &&
+    {[_heli, _heliGroup, _teamGroup] call RT_fnc_returnBaseAsset};
+};
+if (_persistentReturned) exitWith { true };
+
+if (_persistentAsset) then {
+  diag_log "[RT] Persistent rally asset could not return; removing the damaged asset.";
+  _heli setVariable ["RT_isPersistentBaseAsset", false];
   {
     if (!isNull _x) then {
+      deleteVehicle _x;
+    };
+  } forEach (
+    +(_heli getVariable ["RT_readyRoomObjects", []]) +
+    [_heli getVariable ["RT_baseHelipad", objNull]]
+  );
+  private _registeredAsset = missionNamespace getVariable ["RT_PERSISTENT_ASSET", []];
+  if ((count _registeredAsset) >= 1 && {(_registeredAsset # 0) isEqualTo _heli}) then {
+    missionNamespace setVariable ["RT_PERSISTENT_ASSET", []];
+  };
+};
+
+private _teamUnits = if (!isNull _heli) then {
+  +(_heli getVariable ["RT_recoveryTeam", []])
+} else {
+  []
+};
+if (_teamUnits isEqualTo [] && {!isNull _teamGroup}) then {
+  _teamUnits = +(_teamGroup getVariable ["RT_recoveryTeam", units _teamGroup]);
+};
+private _teamGroups = [];
+if (_teamUnits isNotEqualTo []) then {
+  {
+    if (!isNull _x) then {
+      _teamGroups pushBackUnique (group _x);
       private _vehicle = vehicle _x;
       if (_vehicle isEqualTo _x) then {
         deleteVehicle _x;
@@ -74,5 +111,10 @@ if (!isNull _heliGroup) then {
 if (!isNull _teamGroup) then {
   deleteGroup _teamGroup;
 };
+{
+  if (!isNull _x && {_x isNotEqualTo _heliGroup} && {_x isNotEqualTo _teamGroup}) then {
+    deleteGroup _x;
+  };
+} forEach _teamGroups;
 
 true

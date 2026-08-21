@@ -10,11 +10,9 @@ if (!isServer) exitWith {};
 private _testStarted = diag_tickTime;
 private _spawnPos = [2006.13, 5786.72, 55];
 private _targetPos = [1695.91, 5381.09, 0];
-// At 10 m and above Arma's collision avoidance can keep a rotary aircraft in
-// the 20-35 m band even with forced flyInHeight. A value just below 10 m keeps
-// the native flight model active while allowing a deterministic low hover at a
-// safe position that has already been screened by the recovery workflow.
-private _targetHeight = 9.9;
+// Exercise the same shelf used by ACE fast-rope insertion and native sling
+// hookup in the full recovery workflow.
+private _targetHeight = 30;
 private _testTimeout = 150;
 private _telemetryInterval = 0.5;
 private _commandInterval = 1;

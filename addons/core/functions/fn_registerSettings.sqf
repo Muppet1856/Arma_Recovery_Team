@@ -3,7 +3,7 @@
   Registers optional CBA settings and keybinds.
 */
 if (!isClass (configFile >> "CfgPatches" >> "cba_main")) exitWith {
-  diag_log "[RT] CBA not detected; using userconfig or built-in settings.";
+  ["[RT] CBA not detected; using userconfig or built-in settings."] call RT_fnc_debugLog;
 };
 
 private _addCheckbox = {
@@ -42,21 +42,23 @@ private _addList = {
   ] call CBA_fnc_addSetting;
 };
 
-["RT_ENABLE_FASTROPE", "Enable Fast-roping", "Attempt ACE or Advanced Rappelling insertion before landing.", true] call _addCheckbox;
+["RT_ENABLE_FASTROPE", "Enable Fast-roping", "Use ACE or Advanced Rappelling for no-landing team insertion.", true] call _addCheckbox;
+["RT_ALLOW_LANDING_FALLBACK", "Allow Landing Fallback", "Permit the helicopter to land when rope operations fail. Disabled by default for hover-only recovery.", false] call _addCheckbox;
+["RT_DEBUG_LOGGING", "Enable Debug Logging", "Write detailed Recovery Team phase and flight-controller messages to the server RPT. Leave disabled during normal deployment.", false, "Diagnostics"] call _addCheckbox;
 ["RT_USE_AUTOSCAN", "Enable Auto-scan", "Periodically discovers wrecks that were not observed by the killed event handler.", false] call _addCheckbox;
 ["RT_AUTOSCAN_INTERVAL", "Auto-scan Interval (sec)", "Seconds between enabled auto-scan sweeps.", 10, 300, 60, 0, "Core"] call _addSlider;
 ["RT_WRECK_RETENTION", "Wreck Retention (sec)", "Minimum time an available wreck is protected from garbage collection.", 60, 3600, 900, 0, "Core"] call _addSlider;
 [
   "RT_RECOVERY_MODE",
   "Recovery Outcome",
-  "Choose whether the Huron departs with the wreck for mission respawn or returns it to the recovery-base marker for automatic repair.",
+  "With a rally marker, choose whether the Huron deletes the returned wreck for mission respawn or repairs it at base. Without the marker, the aircraft always exits off-map with the wreck.",
   ["RESPAWN", "REPAIR"],
   ["Depart Map / Respawn", "Return to Repair Bay"],
   0,
   "Outcome"
 ] call _addList;
 
-["RT_HOVER_ALT", "Native Hover Command (m)", "Low flyInHeight command used for fast-rope and sling capture. The aircraft's measured ATL height varies with terrain and airframe.", 7.5, 9.9, 9.9, 1] call _addSlider;
+["RT_HOVER_ALT", "Recovery Hover Altitude (m)", "Native AI hover used for ACE team insertion and sling hookup. ACE deployAI uses 34.5 m ropes by default; 30 m leaves rope margin while keeping a Huron above terrain and canopy.", 24, 32, 30, 1] call _addSlider;
 ["RT_CRUISE_ALT", "Cruise Altitude (m)", "Transit altitude to the target and base.", 30, 200, 60, 0] call _addSlider;
 ["RT_LIFT_ALT", "Lift Altitude (m)", "Transit altitude while carrying the wreck.", 20, 150, 40, 0] call _addSlider;
 ["RT_APPROACH_SLOW", "Slow LZ Approach", "Use limited speed near the landing and pickup zones.", true] call _addCheckbox;
@@ -64,7 +66,7 @@ private _addList = {
 
 ["RT_SMOKE_TYPE", "Rig Smoke Class", "CfgAmmo class created at the rigging point.", ["SmokeShell", "SmokeShellBlue", "SmokeShellGreen", "SmokeShellRed"], ["White", "Blue", "Green", "Red"], 1, "Visuals"] call _addList;
 
-["RT_AUTO_FACTION", "Match Requesting Faction", "Use the requesting player's faction-specific helicopter and engineer classes.", true, "Spawning"] call _addCheckbox;
+["RT_AUTO_FACTION", "Match Requesting Faction", "Use the requesting player's faction-specific aircraft and engineers in off-map mode. A persistent rally-base asset uses the configured fallback side at server start.", true, "Spawning"] call _addCheckbox;
 ["RT_HELI_CLASS", "Fallback Helicopter", "Helicopter used when automatic faction matching is disabled.", ["B_Heli_Transport_03_F", "I_Heli_Transport_02_F", "B_Heli_Transport_03_unarmed_F"], ["CH-67 Huron", "CH-49 Mohawk", "CH-67 Huron (Unarmed)"], 0, "Spawning"] call _addList;
 ["RT_TEAM_CLASS", "Fallback Engineer", "Engineer class used when automatic faction matching is disabled.", ["B_engineer_F", "B_soldier_repair_F", "I_engineer_F"], ["NATO Engineer", "NATO Repair Specialist", "AAF Engineer"], 0, "Spawning"] call _addList;
 ["RT_TEAM_SIZE", "Team Size", "Number of engineers deployed, limited by helicopter cargo capacity.", 1, 8, 4, 0, "Spawning"] call _addSlider;
@@ -98,4 +100,4 @@ private _addList = {
   false
 ] call CBA_fnc_addKeybind;
 
-diag_log "[RT] CBA settings and keybind registered.";
+["[RT] CBA settings and keybind registered."] call RT_fnc_debugLog;
