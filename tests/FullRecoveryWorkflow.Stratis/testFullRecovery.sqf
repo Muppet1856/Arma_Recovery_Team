@@ -149,9 +149,9 @@ if (!_fastRopeReady) exitWith {
 setWind [0, 0, true];
 
 // These anchors are spread across a bounded test region. A rotating, shuffled
-// subset plus bounded jitter produces a different layout each run. The Huron
-// never lands at a wreck, but the rotor and rope corridor still need clearance
-// from terrain objects beneath the fast-rope corridor.
+// subset plus bounded jitter produces a different layout each run. Wrecks may
+// be obstructed; production must find a separate clear insertion corridor and
+// send the engineers overland.
 private _candidatePositions = [];
 private _candidateRadius = (((worldSize * 0.125) max 1600) min 2200);
 private _candidateStep = (((worldSize / 32) max 200) min 350);
@@ -444,12 +444,21 @@ private _observeRecovery = {
         private _horizontalSpeed = sqrt (((_velocity # 0) ^ 2) + ((_velocity # 1) ^ 2));
         private _verticalSpeed = _velocity # 2;
         private _height = (getPosATL _heli) # 2;
+        private _heightAccepted =
+          (
+            _height >= (RT_HOVER_ALT - 2.5) &&
+            {_height <= (RT_HOVER_ALT + 3)}
+          ) ||
+          {
+            _heli getVariable ["RT_nativeHoverFallback", false] &&
+            {_height >= 7.25} &&
+            {_height <= 12.9}
+          };
         if (
           !_seenPrecisionHover &&
           {!_seenTeamDeployed} &&
-          {_distance <= 45} &&
-          {_height >= (RT_HOVER_ALT - 2.5)} &&
-          {_height <= (RT_HOVER_ALT + 3)} &&
+          {_distance <= 625} &&
+          {_heightAccepted} &&
           {_horizontalSpeed <= 2} &&
           {abs _verticalSpeed <= 1} &&
           {isEngineOn _heli}
@@ -457,12 +466,13 @@ private _observeRecovery = {
           _seenPrecisionHover = true;
           _hoverOrigin = getPosATL _heli;
           diag_log format [
-            "RT_E2E|EVENT|PRECISION_HOVER_OBSERVED|id=%1|phase=PRE_DEPLOYMENT|position=%2|distance=%3|velocity=%4|engineOn=%5",
+            "RT_E2E|EVENT|PRECISION_HOVER_OBSERVED|id=%1|phase=PRE_DEPLOYMENT|position=%2|distance=%3|velocity=%4|engineOn=%5|operatingHeight=%6",
             _id,
             getPosATL _heli,
             _distance toFixed 2,
             _velocity,
-            isEngineOn _heli
+            isEngineOn _heli,
+            _height toFixed 2
           ];
         };
         if (_seenPrecisionHover && {!_seenTeamDeployed} && {_hoverOrigin isNotEqualTo []}) then {

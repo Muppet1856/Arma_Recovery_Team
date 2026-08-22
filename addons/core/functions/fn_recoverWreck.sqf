@@ -51,14 +51,15 @@ private _isOperational = {
 private _abort = {
   params ["_reason"];
   diag_log format [
-    "[RT] Recovery aborted: %1; helicopter=%2, alive=%3, canMove=%4, damage=%5, position=%6, engineOn=%7.",
+    "[RT] Recovery aborted: %1; helicopter=%2, alive=%3, canMove=%4, damage=%5, position=%6, engineOn=%7, hitPointDamage=%8.",
     _reason,
     _heli,
     !isNull _heli && {alive _heli},
     !isNull _heli && {canMove _heli},
     if (isNull _heli) then {-1} else {damage _heli},
     if (isNull _heli) then {[]} else {getPosATL _heli},
-    !isNull _heli && {isEngineOn _heli}
+    !isNull _heli && {isEngineOn _heli},
+    if (isNull _heli) then {[]} else {getAllHitPointsDamage _heli}
   ];
   [_heli, _heliGroup, _teamGroup, _wreck, _dummy, false, [_landingPad, _insertionPad, _smoke]] call RT_fnc_cleanup;
   false
@@ -192,22 +193,76 @@ if (_fastRopeAvailable) then {
   ] call BIS_fnc_findSafePos;
   _insertionPos set [2, 0];
 
-  // BIS_fnc_findSafePos checks nearby objects using its configured radius,
-  // but that radius does not represent the Huron's full rotor footprint.
-  // Relocate within the same local insertion area to a point where the
-  // aircraft's collision footprint is clear. This is a hover-only safety
-  // check; it does not require or command a landing.
-  private _rotorClearInsertion =
-    _insertionPos findEmptyPosition [0, 25, typeOf _heli];
+  // A ground-level collision probe is not enough on jungle maps: flyInHeight
+  // treats nearby canopy and tall terrain objects as an avoidance surface and
+  // can hold the Huron above the reach of a 36 m rope. Search outward for a
+  // genuine rotor-and-rope corridor. The engineers can walk from that clearing
+  // to the wreck; the helicopter still never lands at the target.
+  // Include the terminal controller's permitted horizontal offset plus the
+  // Huron rotor footprint instead of validating only the nominal coordinate.
+  private _clearanceRadius = 30;
+  private _blockingTerrainTypes = [
+    "TREE",
+    "SMALL TREE",
+    "BUILDING",
+    "HOUSE",
+    "ROCK",
+    "ROCKS",
+    "POWER LINES",
+    "WALL"
+  ];
+  // Build a dense, distance-ordered radial lattice. Increase the sample count
+  // on every outer ring so adjacent probes remain about 25 m apart instead of
+  // becoming hundreds of metres apart and missing real clearings.
+  private _maximumInsertionDistance = 600;
+  private _hoverCandidates = [+_insertionPos];
+  private _searchBearing = _wreckPos getDir _basePos;
+  for "_searchRadius" from 25 to _maximumInsertionDistance step 25 do {
+    private _sampleCount = (ceil ((2 * pi * _searchRadius) / 25)) max 12;
+    private _angleStep = 360 / _sampleCount;
+    for "_sampleIndex" from 0 to (_sampleCount - 1) do {
+      private _angle = _searchBearing + (_sampleIndex * _angleStep);
+      _hoverCandidates pushBack (_wreckPos vectorAdd [
+        _searchRadius * sin _angle,
+        _searchRadius * cos _angle,
+        0
+      ]);
+    };
+  };
+
+  private _rotorClearInsertion = [];
+  {
+    private _candidate = _x;
+    if (_rotorClearInsertion isEqualTo [] && {!surfaceIsWater _candidate}) then {
+      private _probe = _candidate findEmptyPosition [0, 15, typeOf _heli];
+      if (_probe isNotEqualTo [] && {!surfaceIsWater _probe}) then {
+        _probe set [2, 0];
+        private _terrainBlocked = nearestTerrainObjects [
+          _probe,
+          _blockingTerrainTypes,
+          _clearanceRadius,
+          false,
+          true
+        ] isNotEqualTo [];
+        if (!_terrainBlocked) then {
+          _rotorClearInsertion = _probe;
+        };
+      };
+    };
+  } forEach _hoverCandidates;
   if (_rotorClearInsertion isEqualTo []) then {
-    _failureReason = "no rotor-clear fast-rope hover point was found";
+    _failureReason = format [
+      "no canopy-clear fast-rope hover point was found within %1 m",
+      _maximumInsertionDistance
+    ];
   } else {
     _rotorClearInsertion set [2, 0];
     _insertionPos = _rotorClearInsertion;
     [format [
-      "[RT] Rotor-clear insertion selected: position=%1, wreckDistance=%2m.",
+      "[RT] Canopy-clear insertion selected: position=%1, wreckDistance=%2m, clearanceRadius=%3m.",
       _insertionPos,
-      (_insertionPos distance2D _wreckPos) toFixed 2
+      (_insertionPos distance2D _wreckPos) toFixed 2,
+      _clearanceRadius
     ]] call RT_fnc_debugLog;
   };
 };
@@ -238,10 +293,11 @@ if (!_waterRecovery) then {
 
 [] call _clearWaypoints;
 _heli land "NONE";
-// ACE's AI deployment uses 34.5 m ropes by default, so a 30 m insertion shelf
-// preserves canopy clearance with several metres of rope margin. Arma's native
-// setSlingLoad command does not require a close vertical separation, allowing
-// hookup to remain on the same safe shelf.
+// ACE's AI deployment uses 34.5 m ropes by default, so request a 30 m insertion
+// shelf with several metres of rope margin. If the Huron AI retains its higher
+// collision-avoidance shelf, the native controller can use a logged 9.9 m
+// non-landing hover inside the canopy-clear corridor. Native setSlingLoad does
+// not require a close vertical separation, so it uses the same controller.
 private _fastRopeHoverHeight = if (_aceFastRopeAvailable) then {
   ((RT_HOVER_ALT min 32) max 24)
 } else {
@@ -264,7 +320,7 @@ private _holdPrecisionHover = {
       private _pilot = effectiveCommander _heli;
       if (!isNull _pilot) then {
         _pilot enableAI "MOVE";
-        _pilot doMove _precisionHoverTarget;
+        doStop _pilot;
       };
       private _position = getPosATL _heli;
       private _verticalSpeed = (velocity _heli) # 2;
@@ -368,7 +424,7 @@ if (_fastRopeAvailable) then {
       _insertionPos,
       _fastRopeHoverHeight,
       RT_LANDING_TIMEOUT max 60,
-      20,
+      8,
       "fast-rope hover"
     ] call RT_fnc_nativePrecisionHover;
     if (!(_nativeHover # 0)) then {
@@ -379,17 +435,23 @@ if (_fastRopeAvailable) then {
       ]] call RT_fnc_debugLog;
       _fastRopeAvailable = false;
     } else {
+      _fastRopeHoverHeight = _nativeHover # 4;
+      _precisionHoldHeight = _fastRopeHoverHeight;
       _precisionHoverLocked = true;
       _precisionDescentArrest = false;
       _precisionHoverPos = +(_nativeHover # 1);
-      _precisionHoverTarget = +_insertionPos;
+      // Hold the telemetry-confirmed point. Nudging a low-hovering aircraft
+      // toward the nominal coordinate can carry its rotor disc out of the
+      // validated corridor after the ropes are deployed.
+      _precisionHoverTarget = +(_nativeHover # 1);
       _lastPrecisionHoldCommand = diag_tickTime;
       [format [
-        "[RT] Native precision hover accepted: helicopter=%1, target=%2, distance=%3m, maximumCaptureDrift=%4m.",
+        "[RT] Native precision hover accepted: helicopter=%1, target=%2, distance=%3m, maximumCaptureDrift=%4m, operatingHeight=%5m.",
         _precisionHoverPos,
         _insertionPos,
         (_heli distance2D _insertionPos) toFixed 2,
-        (_nativeHover # 3) toFixed 2
+        (_nativeHover # 3) toFixed 2,
+        _fastRopeHoverHeight
       ]] call RT_fnc_debugLog;
     };
   };
@@ -542,7 +604,13 @@ if (!_waterRecovery) then {
   };
 
   if (_failureReason isEqualTo "") then {
-    _deadline = diag_tickTime + (RT_RIG_TIMEOUT max 60);
+    // A wreck may be under canopy or inside a settlement while the helicopter
+    // uses a separate clearing. Preserve the configured rig timeout as the
+    // minimum, then add enough time for a normal infantry walk from that LZ.
+    private _rigTravelTimeout = 30 + round (
+      (_insertionPos distance2D _wreckPos) / 1.2
+    );
+    _deadline = diag_tickTime + ((RT_RIG_TIMEOUT max 60) max _rigTravelTimeout);
     waitUntil {
       uiSleep 0.1;
       call _holdPrecisionHover;
@@ -596,7 +664,7 @@ if (
     _heli,
     _teamUnits,
     _precisionHoverPos,
-    _precisionHoverPos # 2
+    _fastRopeHoverHeight
   ] call RT_fnc_recoverTeamByRope;
 };
 
@@ -824,14 +892,18 @@ private _nativePickup = [
   _pickupPos,
   _slingHoverHeight,
   90,
-  30,
-  "sling hover"
+  50,
+  "sling hover",
+  false,
+  true
 ] call RT_fnc_nativePrecisionHover;
 if (_nativePickup # 0) then {
+  _slingHoverHeight = _nativePickup # 4;
+  _precisionHoldHeight = _slingHoverHeight;
   _precisionHoverLocked = true;
   _precisionDescentArrest = false;
   _precisionHoverPos = +(_nativePickup # 1);
-  _precisionHoverTarget = +_pickupPos;
+  _precisionHoverTarget = +(_nativePickup # 1);
   _lastPrecisionHoldCommand = diag_tickTime;
 } else {
   [format [

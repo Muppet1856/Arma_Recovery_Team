@@ -149,12 +149,14 @@ if (!_fastRopeReady) exitWith {
 setWind [0, 0, true];
 
 // These anchors are spread across a bounded test region. A rotating, shuffled
-// subset plus bounded jitter produces a different layout each run. The Huron
-// never lands at a wreck, but the rotor and rope corridor still need clearance
-// from terrain objects beneath the fast-rope corridor.
+// subset plus bounded jitter produces a different layout each run. Wrecks may
+// be under canopy or inside settlements; production must find a separate clear
+// insertion corridor and send the engineers overland.
 private _candidatePositions = [];
 private _candidateRadius = (((worldSize * 0.125) max 1600) min 2200);
-private _candidateStep = (((worldSize / 32) max 200) min 350);
+// Sample Tanoa's irregular land mass densely so random layouts reliably contain
+// ten separated vehicle sites without expanding the mission's transit radius.
+private _candidateStep = 250;
 private _minimumCandidateX = ((_basePos # 0) - _candidateRadius) max _candidateStep;
 private _maximumCandidateX = ((_basePos # 0) + _candidateRadius) min (worldSize - _candidateStep);
 private _minimumCandidateY = ((_basePos # 1) - _candidateRadius) max _candidateStep;
@@ -194,7 +196,6 @@ for "_i" from ((count _candidatePositions) - 1) to 1 step -1 do {
 private _minimumRequiredSeparation = 100;
 private _wreckPositions = [];
 private _emptyCandidateCount = 0;
-private _openHoverSiteCount = 0;
 {
   if ((count _wreckPositions) < _wreckCount) then {
     private _anchor = +_x;
@@ -210,31 +211,22 @@ private _openHoverSiteCount = 0;
     if (_empty isNotEqualTo []) then {
       _emptyCandidateCount = _emptyCandidateCount + 1;
       _empty set [2, 0];
-      // Look for a nearby point whose object-collision footprint can contain
-      // the Huron. This checks rotor-scale clearance without requiring a flat
-      // or otherwise landable surface at the wreck.
-      private _hoverProbe = _empty findEmptyPosition [0, 25, "B_Heli_Transport_03_F"];
-      private _hoverClear =
-        _hoverProbe isNotEqualTo [] &&
-        {!surfaceIsWater _hoverProbe};
-      if (_hoverClear) then {
-        _hoverProbe set [2, 0];
-        _openHoverSiteCount = _openHoverSiteCount + 1;
-        private _separated = (_wreckPositions findIf {
-          (_x distance2D _hoverProbe) < _minimumRequiredSeparation
-        }) < 0;
-        if (_separated) then {
-          _wreckPositions pushBack _hoverProbe;
-        };
+      // Wreck placement is intentionally independent of helicopter clearance.
+      // Production selects a separate fast-rope corridor and the engineers
+      // walk to the wreck, so jungle and settlement locations remain in scope.
+      private _separated = (_wreckPositions findIf {
+        (_x distance2D _empty) < _minimumRequiredSeparation
+      }) < 0;
+      if (_separated) then {
+        _wreckPositions pushBack _empty;
       };
     };
   };
 } forEach _candidatePositions;
 diag_log format [
-  "RT_E2E|SITE_SELECTION|anchors=%1|landVehicleSites=%2|openHoverSites=%3|resolved=%4|helicopterLandingRequired=false",
+  "RT_E2E|SITE_SELECTION|anchors=%1|landVehicleSites=%2|resolved=%3|wreckPlacementCanopyRestricted=false|helicopterLandingRequired=false",
   count _candidatePositions,
   _emptyCandidateCount,
-  _openHoverSiteCount,
   count _wreckPositions
 ];
 if ((count _wreckPositions) < _wreckCount) exitWith {
@@ -242,11 +234,10 @@ if ((count _wreckPositions) < _wreckCount) exitWith {
     "FAIL",
     "INSUFFICIENT_RANDOMIZED_LAND_LOCATIONS",
     format [
-      "|resolved=%1|required=%2|landVehicleSites=%3|openHoverSites=%4",
+      "|resolved=%1|required=%2|landVehicleSites=%3",
       count _wreckPositions,
       _wreckCount,
-      _emptyCandidateCount,
-      _openHoverSiteCount
+      _emptyCandidateCount
     ]
   ] call _logResult;
 };
@@ -444,12 +435,21 @@ private _observeRecovery = {
         private _horizontalSpeed = sqrt (((_velocity # 0) ^ 2) + ((_velocity # 1) ^ 2));
         private _verticalSpeed = _velocity # 2;
         private _height = (getPosATL _heli) # 2;
+        private _heightAccepted =
+          (
+            _height >= (RT_HOVER_ALT - 2.5) &&
+            {_height <= (RT_HOVER_ALT + 3)}
+          ) ||
+          {
+            _heli getVariable ["RT_nativeHoverFallback", false] &&
+            {_height >= 7.25} &&
+            {_height <= 12.9}
+          };
         if (
           !_seenPrecisionHover &&
           {!_seenTeamDeployed} &&
-          {_distance <= 45} &&
-          {_height >= (RT_HOVER_ALT - 2.5)} &&
-          {_height <= (RT_HOVER_ALT + 3)} &&
+          {_distance <= 625} &&
+          {_heightAccepted} &&
           {_horizontalSpeed <= 2} &&
           {abs _verticalSpeed <= 1} &&
           {isEngineOn _heli}
@@ -457,12 +457,13 @@ private _observeRecovery = {
           _seenPrecisionHover = true;
           _hoverOrigin = getPosATL _heli;
           diag_log format [
-            "RT_E2E|EVENT|PRECISION_HOVER_OBSERVED|id=%1|phase=PRE_DEPLOYMENT|position=%2|distance=%3|velocity=%4|engineOn=%5",
+            "RT_E2E|EVENT|PRECISION_HOVER_OBSERVED|id=%1|phase=PRE_DEPLOYMENT|position=%2|distance=%3|velocity=%4|engineOn=%5|operatingHeight=%6",
             _id,
             getPosATL _heli,
             _distance toFixed 2,
             _velocity,
-            isEngineOn _heli
+            isEngineOn _heli,
+            _height toFixed 2
           ];
         };
         if (_seenPrecisionHover && {!_seenTeamDeployed} && {_hoverOrigin isNotEqualTo []}) then {

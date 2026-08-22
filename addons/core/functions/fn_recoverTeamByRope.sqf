@@ -35,11 +35,14 @@ private _hoverTarget = +_hoverPos;
 _hoverTarget set [2, 0];
 if (!isNull _pilot) then {
   _pilot enableAI "MOVE";
-  _pilot doMove _hoverTarget;
+  doStop _pilot;
 };
 // Keep rope ascent on the same shelf accepted by the insertion controller. A
 // higher native shelf command arrests any renewed sink without forcing flight.
-private _nativeHoverHeight = ((_hoverHeight min 32) max 10);
+// Preserve a controller-approved sub-10 m forced hover. Rounding 9.9 m up to
+// 10 m re-enables Arma's rotary-wing avoidance shelf and can lift the Huron
+// beyond even the explicit 36 m ascent ropes.
+private _nativeHoverHeight = ((_hoverHeight min 32) max 7);
 private _minimumHoldHeight = ((_nativeHoverHeight - 2.5) max 7.25);
 private _descentArrestHeight = ((_nativeHoverHeight + 10) min 45);
 private _lastHoldCommand = -1;
@@ -50,7 +53,7 @@ private _holdHover = {
     if ((diag_tickTime - _lastHoldCommand) >= 0.5) then {
       if (!isNull _pilot) then {
         _pilot enableAI "MOVE";
-        _pilot doMove _hoverTarget;
+        doStop _pilot;
       };
       private _position = getPosATL _heli;
       private _verticalSpeed = (velocity _heli) # 2;
@@ -122,11 +125,23 @@ _rallyPos set [2, 0];
 } forEach _survivors;
 
 private _lastRallyOrder = diag_tickTime;
-_deadline = diag_tickTime + 90;
+private _maximumRallyDistance = selectMax (
+  _survivors apply {_x distance2D _rallyPos}
+);
+private _rallyTravelTimeout = 60 + round (_maximumRallyDistance / 0.8);
+_deadline = diag_tickTime + (120 max _rallyTravelTimeout);
+[format [
+  "[RT] Rope recovery rally started: maximumDistance=%1m, timeout=%2s.",
+  _maximumRallyDistance toFixed 2,
+  120 max _rallyTravelTimeout
+]] call RT_fnc_debugLog;
 waitUntil {
   uiSleep 0.1;
   call _holdHover;
-  if ((diag_tickTime - _lastRallyOrder) >= 2) then {
+  // Reissuing doMove every two seconds prevents infantry pathfinding from
+  // settling on dense jungle routes. Treat this as a bounded recovery reminder
+  // rather than a continuous steering command.
+  if ((diag_tickTime - _lastRallyOrder) >= 15) then {
     _rallyPos = getPosATL _heli;
     _rallyPos set [2, 0];
     {

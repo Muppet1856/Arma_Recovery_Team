@@ -12,7 +12,9 @@ params [
   ["_requestedHeight", 30, [0]],
   ["_timeout", 120, [0]],
   ["_captureRadius", 12, [0]],
-  ["_label", "precision hover", [""]]
+  ["_label", "precision hover", [""]],
+  ["_allowLowFallback", true, [true]],
+  ["_acceptHighAvoidanceShelf", false, [true]]
 ];
 
 if (isNull _heli || {!alive _heli} || {!canMove _heli}) exitWith {
@@ -28,14 +30,18 @@ private _group = group _pilot;
 private _target = +_targetPos;
 _target set [2, 0];
 
-// Fast-rope insertion uses ACE's 34.5 m default ropes from a 30 m shelf. The
-// native sling command can also hook up from that shelf, so support the full
-// requested envelope instead of forcing either phase below 10 m.
+// Fast-rope insertion requests a 30 m shelf and may explicitly fall back below
+// 10 m only at a canopy-clear corridor. Sling hookup can instead accept Arma's
+// stable high collision-avoidance shelf because setSlingLoad does not require
+// the aircraft to descend to rope reach over the wreck.
 private _commandedHeight = ((_requestedHeight min 32) max 7);
 private _minimumMeasuredATL = ((_commandedHeight - 2.5) max 7.25);
 private _maximumMeasuredATL = _commandedHeight + 3;
 private _descentArrestHeight = ((_commandedHeight + 10) min 45);
-private _radius = (_captureRadius max 8) min 30;
+// Fast-rope calls use a tight box. Native sling calls may use a wider box
+// because setSlingLoad repositions viable cargo beneath the aircraft and is not
+// constrained by the personnel rope corridor.
+private _radius = (_captureRadius max 8) min 50;
 // The Huron needs roughly one airframe length to brake without a low-level
 // orbit. Callers retain separate insertion and sling envelopes through the
 // base capture radius.
@@ -59,6 +65,8 @@ _throughPos set [2, 0];
 
 _heli engineOn true;
 _heli land "NONE";
+_heli setVariable ["RT_nativeHoverFallback", false];
+_heli setVariable ["RT_nativeHoverAvoidanceShelf", false];
 _pilot enableAI "MOVE";
 _group setSpeedMode "LIMITED";
 _pilot doMove _throughPos;
@@ -72,6 +80,8 @@ private _captureAim = +_target;
 private _lastCaptureMoveCommand = -1;
 private _horizontalCentered = false;
 private _horizontalCenteredSince = -1;
+private _descentStartedAt = -1;
+private _altitudeAvoidanceFallback = false;
 private _descentStage = 0;
 private _descentStageStableSince = -1;
 private _stableSince = -1;
@@ -189,7 +199,10 @@ waitUntil {
       // aircraft centers over it before beginning the vertical descent.
       _captureAim = _target vectorAdd (_captureDirection vectorMultiply 60);
       _captureAim set [2, 0];
-      _pilot doMove _captureAim;
+      // Re-task the vehicle itself. A second pilot-level doMove is ignored by
+      // Arma after the heavy helicopter declares the approach leg complete,
+      // while vehicle move remains authoritative for the current airframe.
+      _heli move _captureAim;
       _captureCommanded = true;
       _captureOrigin = +_pos;
       _lastCaptureMoveCommand = _now;
@@ -212,11 +225,6 @@ waitUntil {
   // canopy beside an otherwise clear insertion point.
   if (_captureCommanded) then {
     _speedLimit = [5, 3] select _horizontalCentered;
-    if ((_now - _lastCaptureMoveCommand) >= 2) then {
-      _pilot enableAI "MOVE";
-      _pilot doMove _captureAim;
-      _lastCaptureMoveCommand = _now;
-    };
     if (!_horizontalCentered) then {
       _desiredHeight = 45;
       private _centeredNow =
@@ -227,7 +235,14 @@ waitUntil {
           _horizontalCenteredSince = _now;
         };
         if ((_now - _horizontalCenteredSince) >= 1) then {
+          // The vehicle-level centering move deliberately aims beyond the
+          // hover coordinate so the Huron cannot declare the leg complete
+          // early. Cancel that temporary leg as soon as telemetry confirms
+          // the airframe is centered; otherwise it keeps flying through the
+          // target while the vertical controller is trying to descend.
+          doStop _pilot;
           _horizontalCentered = true;
+          _descentStartedAt = _now;
           _descentStage = 0;
           _descentStageStableSince = -1;
           [format [
@@ -240,8 +255,85 @@ waitUntil {
         };
       } else {
         _horizontalCenteredSince = -1;
+        // Heavy helicopters can declare a vehicle move complete one airframe
+        // short of its aim. When that leaves the aircraft fully stopped outside
+        // the terminal box, issue one measured second leg through the target.
+        // The ten-second gate prevents continuous movement-order spam.
+        if (
+          (_now - _lastCaptureMoveCommand) >= 10 &&
+          {_distance > _radius} &&
+          {_horizontalSpeed <= 1.5}
+        ) then {
+          private _recenterDelta = _target vectorDiff _pos;
+          private _recenterDirection = vectorNormalized [
+            _recenterDelta # 0,
+            _recenterDelta # 1,
+            0
+          ];
+          _captureAim = _target vectorAdd (
+            _recenterDirection vectorMultiply 30
+          );
+          _captureAim set [2, 0];
+          _heli move _captureAim;
+          _lastCaptureMoveCommand = _now;
+          [format [
+            "[RT] Native %1 bounded recenter ordered: position=%2, distance=%3m, aim=%4.",
+            _label,
+            _pos,
+            _distance toFixed 2,
+            _captureAim
+          ]] call RT_fnc_debugLog;
+        };
       };
     } else {
+      if (
+        !_altitudeAvoidanceFallback &&
+        {_commandedHeight >= 10} &&
+        {_descentStartedAt >= 0} &&
+        {(_now - _descentStartedAt) >= 10} &&
+        {(_pos # 2) > (_maximumMeasuredATL + 8)} &&
+        {abs _verticalSpeed <= 1} &&
+        {_allowLowFallback || _acceptHighAvoidanceShelf}
+      ) then {
+        private _refusedHeight = _pos # 2;
+        _altitudeAvoidanceFallback = true;
+        if (_acceptHighAvoidanceShelf) then {
+          // Sling hookup is a native command, not a physical rope constraint.
+          // Keep the stable avoidance altitude over an obstructed wreck rather
+          // than driving a heavy helicopter down into the canopy.
+          _heli setVariable ["RT_nativeHoverAvoidanceShelf", true];
+          _commandedHeight = _refusedHeight;
+          _minimumMeasuredATL = (_refusedHeight - 3) max 10;
+          _maximumMeasuredATL = _refusedHeight + 3;
+          _descentArrestHeight = _refusedHeight + 10;
+          _descentStage = 2;
+          _descentStageStableSince = -1;
+          [format [
+            "[RT] Native %1 high avoidance shelf accepted: requestedHeight=%2m, operatingHeight=%3m.",
+            _label,
+            _requestedHeight,
+            _commandedHeight toFixed 2
+          ]] call RT_fnc_debugLog;
+        } else {
+          _heli setVariable ["RT_nativeHoverFallback", true];
+          _commandedHeight = 9.9;
+          _minimumMeasuredATL = 7.25;
+          _maximumMeasuredATL = 12.9;
+          _descentArrestHeight = 19.9;
+          // The forced sub-10 syntax preserves native AI flight but bypasses
+          // the rotary-wing avoidance shelf. The canopy-clear site selected by
+          // the caller makes this a safe hover fallback, never a landing order.
+          _descentStage = 2;
+          _descentStageStableSince = -1;
+          [format [
+            "[RT] Native %1 altitude-avoidance fallback engaged: requestedHeight=%2m, refusedHeight=%3m, fallbackHeight=%4m.",
+            _label,
+            _requestedHeight,
+            _refusedHeight toFixed 2,
+            _commandedHeight
+          ]] call RT_fnc_debugLog;
+        };
+      };
       if (_descentStage isEqualTo 0) then {
         _desiredHeight = _commandedHeight;
         if ((_pos # 2) <= (_commandedHeight + 8) && {_verticalSpeed < -1.2}) then {
