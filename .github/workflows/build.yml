@@ -12,10 +12,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@latest
+      - uses: actions/checkout@v4
 
       - name: Install HEMTT
-        uses: arma-actions/hemtt@latest
+        uses: arma-actions/hemtt@v1
 
       - name: Build release
         run: hemtt release -v
@@ -45,34 +45,41 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
+          # HEMTT also creates a duplicate *-latest.zip convenience archive.
+          # GitHub Releases already identify the current version, so publish only
+          # the immutable versioned archive.
+          find releases -maxdepth 1 -type f -name '*-latest.zip' -delete
           release_zips=(releases/*.zip)
-          test "${#release_zips[@]}" -eq 1
-          release_zip="$(realpath "${release_zips[0]}")"
-          staging="$(mktemp -d)"
-          unzip -q "$release_zip" -d "$staging"
+          test "${#release_zips[@]}" -gt 0
 
-          mapfile -d '' pbos < <(find "$staging" -type f -name '*.pbo' -print0)
-          test "${#pbos[@]}" -gt 0
-          find "$staging" -type f -name '*.bisign' -delete
+          for archive in "${release_zips[@]}"; do
+            release_zip="$(realpath "$archive")"
+            staging="$(mktemp -d)"
+            unzip -q "$release_zip" -d "$staging"
 
-          for pbo in "${pbos[@]}"; do
-            armake2 sign -f keys/RecoveryTeam.biprivatekey "$pbo"
-            armake2 verify keys/RecoveryTeam.bikey "$pbo"
+            mapfile -d '' pbos < <(find "$staging" -type f -name '*.pbo' -print0)
+            test "${#pbos[@]}" -gt 0
+            find "$staging" -type f -name '*.bisign' -delete
+
+            for pbo in "${pbos[@]}"; do
+              armake2 sign -f keys/RecoveryTeam.biprivatekey "$pbo"
+              armake2 verify keys/RecoveryTeam.bikey "$pbo"
+            done
+
+            addons_dir="$(find "$staging" -type d -name addons -print -quit)"
+            test -n "$addons_dir"
+            mod_root="$(dirname "$addons_dir")"
+            mkdir -p "$mod_root/keys"
+            find "$mod_root/keys" -maxdepth 1 -type f -name '*.bikey' -delete
+            cp keys/RecoveryTeam.bikey "$mod_root/keys/RecoveryTeam.bikey"
+
+            find "$staging" -type f -name '*.biprivatekey' -delete
+            find "$staging" -type f -name '*.hemttprivatekey' -delete
+            (cd "$staging" && zip -qrFS "$release_zip" .)
           done
 
-          addons_dir="$(find "$staging" -type d -name addons -print -quit)"
-          test -n "$addons_dir"
-          mod_root="$(dirname "$addons_dir")"
-          mkdir -p "$mod_root/keys"
-          find "$mod_root/keys" -maxdepth 1 -type f -name '*.bikey' -delete
-          cp keys/RecoveryTeam.bikey "$mod_root/keys/RecoveryTeam.bikey"
-
-          find "$staging" -type f -name '*.biprivatekey' -delete
-          find "$staging" -type f -name '*.hemttprivatekey' -delete
-          (cd "$staging" && zip -qrFS "$release_zip" .)
-
       - name: Upload artifact
-        uses: actions/upload-artifact@latest
+        uses: actions/upload-artifact@v4
         with:
           name: mod-release
           path: releases/*.zip
