@@ -12,10 +12,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@latest
 
       - name: Install HEMTT
-        uses: arma-actions/hemtt@v1
+        uses: arma-actions/hemtt@latest
 
       - name: Build release
         run: hemtt release -v
@@ -72,7 +72,7 @@ jobs:
           (cd "$staging" && zip -qrFS "$release_zip" .)
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@latest
         with:
           name: mod-release
           path: releases/*.zip
