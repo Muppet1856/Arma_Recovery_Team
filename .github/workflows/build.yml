@@ -1,20 +1,107 @@
 name: Build and Sign Arma Mod
+
 on:
   push:
+    branches:
+      - main
   pull_request:
 
 jobs:
   build-and-sign:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+
       - name: Install HEMTT
         uses: arma-actions/hemtt@v1
-      - name: Build and Sign Mod
+
+      - name: Build release
         run: hemtt release -v
-      - name: Upload Artifact
+
+      # GitHub does not provide repository secrets to pull requests from forks.
+      # Pull requests still build above, but only trusted push builds are signed
+      # with the persistent release key.
+      - name: Restore release signing key
+        if: github.event_name == 'push'
+        env:
+          BIPRIVATEKEY: ${{ secrets.BIPRIVATEKEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$BIPRIVATEKEY"
+          printf '%s' "$BIPRIVATEKEY" | base64 --decode > keys/RecoveryTeam.biprivatekey
+          test -s keys/RecoveryTeam.biprivatekey
+
+      - name: Install Arma signing tool
+        if: github.event_name == 'push'
+        run: cargo install --git https://github.com/KoffeinFlummi/armake2.git --rev 3cc3362101900ff41504db3e780dd1625634cf94 --locked armake2
+
+      - name: Sign and verify release
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          release_zips=(releases/*.zip)
+          test "${#release_zips[@]}" -eq 1
+          release_zip="$(realpath "${release_zips[0]}")"
+          staging="$(mktemp -d)"
+          unzip -q "$release_zip" -d "$staging"
+
+          mapfile -d '' pbos < <(find "$staging" -type f -name '*.pbo' -print0)
+          test "${#pbos[@]}" -gt 0
+          find "$staging" -type f -name '*.bisign' -delete
+
+          for pbo in "${pbos[@]}"; do
+            armake2 sign -f keys/RecoveryTeam.biprivatekey "$pbo"
+            armake2 verify keys/RecoveryTeam.bikey "$pbo"
+          done
+
+          addons_dir="$(find "$staging" -type d -name addons -print -quit)"
+          test -n "$addons_dir"
+          mod_root="$(dirname "$addons_dir")"
+          mkdir -p "$mod_root/keys"
+          find "$mod_root/keys" -maxdepth 1 -type f -name '*.bikey' -delete
+          cp keys/RecoveryTeam.bikey "$mod_root/keys/RecoveryTeam.bikey"
+
+          find "$staging" -type f -name '*.biprivatekey' -delete
+          find "$staging" -type f -name '*.hemttprivatekey' -delete
+          (cd "$staging" && zip -qrFS "$release_zip" .)
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: mod-release
           path: releases/*.zip
           if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version_file="mod.cpp"
+          version="$(awk -F '"' '$1 ~ /^[[:space:]]*version[[:space:]]*=/ { print $2; exit }' "$version_file")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          release_tag="v${version}"
+
+          if gh release view "$release_tag" >/dev/null 2>&1; then
+            tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${release_tag}" --jq '.object.sha')"
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "Release ${release_tag} already belongs to commit ${tag_sha}." >&2
+              echo "Increment ${version_file} before publishing another main build." >&2
+              exit 1
+            fi
+            gh release upload "$release_tag" releases/*.zip --clobber
+          else
+            gh release create "$release_tag" releases/*.zip \
+              --target "$GITHUB_SHA" \
+              --title "Recovery Team ${version}" \
+              --generate-notes
+          fi
