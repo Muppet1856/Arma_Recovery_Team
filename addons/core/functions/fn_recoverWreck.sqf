@@ -4,7 +4,7 @@ params [["_wreck", objNull, [objNull]]];
 
 if (isNull _wreck || {alive _wreck}) exitWith { false };
 private _rallyMode = (markerType RT_BASE_MARKER) isNotEqualTo "";
-private _configuredMode = toUpper (missionNamespace getVariable ["RT_RECOVERY_MODE", "RESPAWN"]);
+private _configuredMode = toUpper (missionNamespace getVariable ["RT_RECOVERY_MODE", "REPAIR"]);
 private _respawnMode =
   !_rallyMode ||
   {_configuredMode isEqualTo "RESPAWN"};
@@ -37,6 +37,8 @@ private _teamUnits = +(_heli getVariable [
   _teamGroup getVariable ["RT_recoveryTeam", units _teamGroup]
 ]);
 private _basePos = _spawned # 3;
+private _wreckRestATLHeight = (getPosATL _wreck) # 2;
+private _repairBayPos = +_basePos;
 private _dummy = objNull;
 private _landingPad = objNull;
 private _insertionPad = objNull;
@@ -45,13 +47,93 @@ private _failureReason = "";
 private _rigger = objNull;
 private _fireSuppressed = false;
 
+if (!_respawnMode) then {
+  // Keep the repair bay clear of the helipad and briefing post. Candidates are
+  // tested nearest-first around the rally, starting opposite the default
+  // briefing-area side, and must leave a rotor corridor above the load.
+  private _baseDirection = markerDir RT_BASE_MARKER;
+  private _repairCandidates = [];
+  for "_radius" from 50 to 140 step 15 do {
+    for "_angleIndex" from 0 to 15 do {
+      private _bearing = _baseDirection - 90 + (_angleIndex * 22.5);
+      _repairCandidates pushBack (_basePos vectorAdd [
+        _radius * sin _bearing,
+        _radius * cos _bearing,
+        0
+      ]);
+    };
+  };
+  private _selectedRepairBay = [];
+  {
+    if (_selectedRepairBay isEqualTo [] && {!surfaceIsWater _x}) then {
+      private _candidate = _x findEmptyPosition [0, 12, typeOf _wreck];
+      if (_candidate isNotEqualTo [] && {!surfaceIsWater _candidate}) then {
+        _candidate set [2, 0];
+        private _rotorBlocked = nearestTerrainObjects [
+          _candidate,
+          ["TREE", "SMALL TREE", "BUILDING", "HOUSE", "ROCK", "ROCKS", "POWER LINES"],
+          24,
+          false,
+          true
+        ] isNotEqualTo [];
+        private _bayBlocked = nearestObjects [
+          _candidate,
+          ["House", "Building", "Wall", "Static", "ThingX"],
+          12,
+          true
+        ] isNotEqualTo [];
+        if (!_rotorBlocked && {!_bayBlocked} && {((surfaceNormal _candidate) # 2) >= 0.85}) then {
+          _selectedRepairBay = _candidate;
+        };
+      };
+    };
+  } forEach _repairCandidates;
+  if (_selectedRepairBay isEqualTo []) then {
+    _failureReason = "no clear rally repair bay was found within 140 metres";
+  } else {
+    _repairBayPos = _selectedRepairBay;
+    _wreck setVariable ["RT_repairBayPosition", _repairBayPos, true];
+    [format [
+      "[RT] Rally repair bay selected: position=%1, baseDistance=%2m.",
+      _repairBayPos,
+      round (_repairBayPos distance2D _basePos)
+    ]] call RT_fnc_debugLog;
+  };
+};
+
 private _isOperational = {
-  !isNull _heli && {alive _heli} && {canMove _heli}
+  if (isNull _heli || {!alive _heli}) exitWith { false };
+  if (canMove _heli) exitWith { true };
+
+  // canMove can transiently report false during a low native hover even when
+  // the aircraft has no physical failure. Accept that advisory false only
+  // while every independent health signal remains clean; a dead pilot, fuel
+  // loss, engine shutdown, or critical hitpoint still aborts immediately.
+  private _hitPointData = getAllHitPointsDamage _heli;
+  private _hitPointValues = _hitPointData param [2, []];
+  private _maximumHitPointDamage = 0;
+  {
+    _maximumHitPointDamage = _maximumHitPointDamage max _x;
+  } forEach _hitPointValues;
+  private _pilot = effectiveCommander _heli;
+  !isNull _pilot &&
+  {alive _pilot} &&
+  {isEngineOn _heli} &&
+  {fuel _heli > 0.05} &&
+  {damage _heli < 0.5} &&
+  {_maximumHitPointDamage < 0.5}
 };
 private _abort = {
   params ["_reason"];
+  private _pilot = if (isNull _heli) then {objNull} else {effectiveCommander _heli};
+  private _hitPointData = if (isNull _heli) then {[]} else {getAllHitPointsDamage _heli};
+  private _hitPointValues = _hitPointData param [2, []];
+  private _maximumHitPointDamage = 0;
+  {
+    _maximumHitPointDamage = _maximumHitPointDamage max _x;
+  } forEach _hitPointValues;
   diag_log format [
-    "[RT] Recovery aborted: %1; helicopter=%2, alive=%3, canMove=%4, damage=%5, position=%6, engineOn=%7, hitPointDamage=%8.",
+    "[RT] Recovery aborted: %1; helicopter=%2, alive=%3, canMove=%4, damage=%5, position=%6, engineOn=%7, pilotAlive=%8, fuel=%9, maximumHitPointDamage=%10, hitPointDamage=%11.",
     _reason,
     _heli,
     !isNull _heli && {alive _heli},
@@ -59,7 +141,10 @@ private _abort = {
     if (isNull _heli) then {-1} else {damage _heli},
     if (isNull _heli) then {[]} else {getPosATL _heli},
     !isNull _heli && {isEngineOn _heli},
-    if (isNull _heli) then {[]} else {getAllHitPointsDamage _heli}
+    !isNull _pilot && {alive _pilot},
+    if (isNull _heli) then {-1} else {fuel _heli},
+    _maximumHitPointDamage,
+    _hitPointData
   ];
   [_heli, _heliGroup, _teamGroup, _wreck, _dummy, false, [_landingPad, _insertionPad, _smoke]] call RT_fnc_cleanup;
   false
@@ -200,7 +285,7 @@ if (_fastRopeAvailable) then {
   // to the wreck; the helicopter still never lands at the target.
   // Include the terminal controller's permitted horizontal offset plus the
   // Huron rotor footprint instead of validating only the nominal coordinate.
-  private _clearanceRadius = 30;
+  private _clearanceRadius = 34;
   private _blockingTerrainTypes = [
     "TREE",
     "SMALL TREE",
@@ -216,7 +301,9 @@ if (_fastRopeAvailable) then {
   // becoming hundreds of metres apart and missing real clearings.
   private _maximumInsertionDistance = 600;
   private _hoverCandidates = [+_insertionPos];
-  private _searchBearing = _wreckPos getDir _basePos;
+  // Probe away from the rally first. A close wreck should not send the Huron
+  // back across its own camp while it is trying to establish a rope hover.
+  private _searchBearing = _basePos getDir _wreckPos;
   for "_searchRadius" from 25 to _maximumInsertionDistance step 25 do {
     private _sampleCount = (ceil ((2 * pi * _searchRadius) / 25)) max 12;
     private _angleStep = 360 / _sampleCount;
@@ -244,7 +331,16 @@ if (_fastRopeAvailable) then {
           false,
           true
         ] isNotEqualTo [];
-        if (!_terrainBlocked) then {
+        // nearestTerrainObjects does not include objects placed in Eden. Camp
+        // buildings, barriers, tents, and props must also be outside the rotor
+        // and rope corridor used by the terminal controller.
+        private _placedObjectBlocked = nearestObjects [
+          _probe,
+          ["House", "Building", "Wall", "Static", "ThingX"],
+          _clearanceRadius,
+          true
+        ] isNotEqualTo [];
+        if (!_terrainBlocked && {!_placedObjectBlocked}) then {
           _rotorClearInsertion = _probe;
         };
       };
@@ -303,7 +399,11 @@ private _fastRopeHoverHeight = if (_aceFastRopeAvailable) then {
 } else {
   ((RT_HOVER_ALT min 20) max 10)
 };
-private _slingHoverHeight = _fastRopeHoverHeight;
+// Native sling ropes are much shorter than ACE personnel ropes. Establishing
+// the hookup from the 30 m insertion shelf makes setSlingLoad pull the proxy
+// sharply upward. A 14 m pickup shelf keeps the wreck close to its resting
+// height before the vertical lift begins.
+private _slingHoverHeight = 14;
 private _safeHoverHeight = (_slingHoverHeight max 10);
 private _precisionHoverLocked = false;
 private _precisionHoverPos = [0, 0, _fastRopeHoverHeight];
@@ -404,12 +504,25 @@ if (_fastRopeAvailable) then {
     };
   };
 
+  private _grossDistance = _heli distance2D _insertionPos;
+  if (
+    _failureReason isEqualTo "" &&
+    {diag_tickTime <= _deadline} &&
+    {_grossDistance > 120} &&
+    {_grossDistance <= 250}
+  ) then {
+    [format [
+      "[RT] Gross fast-rope approach stopped %1m short; native hover controller will reacquire.",
+      round _grossDistance
+    ]] call RT_fnc_debugLog;
+  };
+
   if (_failureReason isEqualTo "" && {
-    diag_tickTime > _deadline || {(_heli distance2D _insertionPos) > 120}
+    diag_tickTime > _deadline || {_grossDistance > 250}
   }) then {
     [format [
       "[RT] Gross fast-rope approach stopped too far away; falling back to landing (distance=%1m).",
-      round (_heli distance2D _insertionPos)
+      round _grossDistance
     ]] call RT_fnc_debugLog;
     _fastRopeAvailable = false;
   };
@@ -417,14 +530,16 @@ if (_fastRopeAvailable) then {
   if (_fastRopeAvailable && {_failureReason isEqualTo ""}) then {
     // Refine the approach and establish the rope hover through the AI pilot.
     // The controller uses a through-point and captures with doStop only after
-    // measured position and speed enter the Huron's terminal box.
+    // measured position and speed enter the Huron's terminal box. A 16 m
+    // envelope accommodates the native Huron's repeatable terminal offset;
+    // insertion search validates the correspondingly larger 34 m corridor.
     [] call _clearWaypoints;
     private _nativeHover = [
       _heli,
       _insertionPos,
       _fastRopeHoverHeight,
       RT_LANDING_TIMEOUT max 60,
-      8,
+      16,
       "fast-rope hover"
     ] call RT_fnc_nativePrecisionHover;
     if (!(_nativeHover # 0)) then {
@@ -614,6 +729,26 @@ if (!_waterRecovery) then {
     waitUntil {
       uiSleep 0.1;
       call _holdPrecisionHover;
+      // Formation pathing can put a perimeter engineer on the wreck while the
+      // originally selected rigger is blocked behind terrain or an object.
+      // Rigging is a team role, so transfer it to any surviving engineer that
+      // has already reached the verified work radius.
+      private _onSiteRiggerIndex = _groundTeam findIf {
+        alive _x &&
+        {vehicle _x isEqualTo _x} &&
+        {(_x distance2D _wreck) < 8}
+      };
+      if (_onSiteRiggerIndex >= 0) then {
+        private _onSiteRigger = _groundTeam # _onSiteRiggerIndex;
+        if (_onSiteRigger isNotEqualTo _rigger) then {
+          [format [
+            "[RT] Rigging role transferred to an engineer already at the wreck: previous=%1, replacement=%2.",
+            _rigger,
+            _onSiteRigger
+          ]] call RT_fnc_debugLog;
+          _rigger = _onSiteRigger;
+        };
+      };
       isNull _wreck ||
       {!(call _isOperational)} ||
       {isNull _rigger} ||
@@ -761,11 +896,16 @@ if (!isClass (configFile >> "CfgVehicles" >> RT_SLING_DUMMY_CLASS)) exitWith {
   [format ["invalid sling proxy class %1", RT_SLING_DUMMY_CLASS]] call _abort
 };
 
+private _wreckRigWorldPosition = getPosWorld _wreck;
+private _wreckRigVectorDir = vectorDir _wreck;
+private _wreckRigVectorUp = vectorUp _wreck;
 _dummy = createVehicle [RT_SLING_DUMMY_CLASS, getPosATL _wreck, [], 0, "CAN_COLLIDE"];
 if (isNull _dummy) exitWith { ["sling proxy could not be created"] call _abort };
 _dummy hideObjectGlobal true;
 _dummy allowDamage false;
 _dummy enableRopeAttach true;
+_dummy setPosWorld _wreckRigWorldPosition;
+_dummy setVectorDirAndUp [_wreckRigVectorDir, _wreckRigVectorUp];
 
 // The destroyed wreck cannot be passed directly to setSlingLoad. Keep it on
 // the ground as a child of a live, hidden sling proxy while the helicopter is
@@ -773,6 +913,7 @@ _dummy enableRopeAttach true;
 _wreck disableCollisionWith _dummy;
 _wreck disableCollisionWith _heli;
 _wreck attachTo [_dummy, [0, 0, 0]];
+_wreck setVectorDirAndUp [_wreckRigVectorDir, _wreckRigVectorUp];
 
 _heli engineOn true;
 _heli land "NONE";
@@ -836,6 +977,7 @@ if (!_precisionHoverLocked && {
     ]] call RT_fnc_debugLog;
 
     _deadline = diag_tickTime + 60;
+    private _grossSlingStartedAt = diag_tickTime;
     private _lastGrossSlingCommand = diag_tickTime;
     waitUntil {
       uiSleep 0.25;
@@ -864,10 +1006,27 @@ if (!_precisionHoverLocked && {
       };
       !(call _isOperational) ||
       {(_heli distance2D _pickupPos) < 80} ||
+      {
+        (diag_tickTime - _grossSlingStartedAt) >= 10 &&
+        {(_heli distance2D _pickupPos) <= 120} &&
+        {_grossHorizontalSpeed <= 0.5}
+      } ||
       {diag_tickTime > _deadline}
+    };
+    if (
+      (call _isOperational) &&
+      {(_heli distance2D _pickupPos) >= 80} &&
+      {(_heli distance2D _pickupPos) <= 120} &&
+      {diag_tickTime <= _deadline}
+    ) then {
+      [format [
+        "[RT] Gross sling approach settled inside the terminal handoff envelope: distance=%1m; native hover will reacquire.",
+        round (_heli distance2D _pickupPos)
+      ]] call RT_fnc_debugLog;
     };
   };
 };
+if (_failureReason isNotEqualTo "") exitWith { [_failureReason] call _abort };
 
 if (!(call _isOperational)) then {
   _failureReason = "helicopter was lost during sling approach";
@@ -891,7 +1050,10 @@ private _nativePickup = [
   _heli,
   _pickupPos,
   _slingHoverHeight,
-  90,
+  // A wide Huron pass can take nearly two minutes to settle before the
+  // bounded recenter is eligible. Keep the 50 m terminal requirement, but
+  // allow that native maneuver to finish instead of timing out mid-pass.
+  150,
   50,
   "sling hover",
   false,
@@ -928,23 +1090,39 @@ private _engageAttachFallback = {
     {(_heli distance2D _wreck) >= 50}
   ) exitWith { false };
 
+  // Preserve the load's current world transform. The previous fallback used a
+  // fixed short offset and visibly snapped an already moving wreck upward.
+  private _fallbackWorldPosition = getPosWorld _wreck;
+  private _fallbackVectorDir = vectorDir _wreck;
+  private _fallbackVectorUp = vectorUp _wreck;
   _heli setSlingLoad objNull;
   detach _wreck;
   if (!isNull _dummy) then {
     deleteVehicle _dummy;
     _dummy = objNull;
   };
-  private _bounds = boundingBoxReal _wreck;
-  private _height = abs (((_bounds # 1) # 2) - ((_bounds # 0) # 2));
-  _wreck attachTo [_heli, [0, 0, -((_height max 2) / 2 + 8)]];
+  private _relativePosition = _heli worldToModel (_wreck modelToWorld [0, 0, 0]);
+  _wreck attachTo [_heli, _relativePosition];
+  _wreck setPosWorld _fallbackWorldPosition;
+  _wreck setVectorDirAndUp [_fallbackVectorDir, _fallbackVectorUp];
   _usingSling = false;
   _usingAttachFallback = true;
-  [format ["[RT] Close-range attach fallback secured the wreck: reason=%1.", _reason]] call RT_fnc_debugLog;
+  [format [
+    "[RT] Close-range attach fallback secured the wreck without repositioning it: reason=%1, separation=%2m.",
+    _reason,
+    (((getPosWorld _heli) # 2) - ((getPosWorld _wreck) # 2)) toFixed 2
+  ]] call RT_fnc_debugLog;
   true
 };
 
-if (call _isOperational) then {
+private _hookupSeparation = ((getPosWorld _heli) # 2) - ((getPosWorld _wreck) # 2);
+if (call _isOperational && {_hookupSeparation <= 18}) then {
   _usingSling = _heli setSlingLoad _dummy;
+} else {
+  [format [
+    "[RT] Native sling hookup skipped at %1m separation; using the position-preserving fallback.",
+    _hookupSeparation toFixed 2
+  ]] call RT_fnc_debugLog;
 };
 [format [
   "[RT] Direct sling hookup attempted: success=%1, confirmed=%2, canSling=%3, ropes=%4, helicopter=%5, wreck=%6.",
@@ -969,7 +1147,11 @@ if (_usingSling) then {
 };
 
 if (!_usingSling) then {
-  if (!(["native sling hookup failed or disconnected during settling"] call _engageAttachFallback)) then {
+  private _fallbackReason = [
+    "native sling hookup failed or disconnected during settling",
+    format ["native sling rope profile was too short for %1m separation", _hookupSeparation toFixed 2]
+  ] select (_hookupSeparation > 18);
+  if (!([_fallbackReason] call _engageAttachFallback)) then {
     _failureReason = "native sling loading failed and the close-range fallback could not secure the wreck";
   };
 };
@@ -978,7 +1160,12 @@ if (_failureReason isNotEqualTo "") exitWith { [_failureReason] call _abort };
 // Lift vertically before restoring lateral AI flight. This prevents the load
 // from being shock-loaded by a full-speed departure while it is still rising.
 private _liftStart = getPosATL _heli;
-private _liftHeight = (RT_LIFT_ALT max (_safeHoverHeight + 5)) min 150;
+private _initialLoadSeparation = (((getPosWorld _heli) # 2) - ((getPosWorld _wreck) # 2)) max 8;
+private _liftHeight = (
+  RT_LIFT_ALT max
+  (_safeHoverHeight + 5) max
+  (_initialLoadSeparation + 10)
+) min 150;
 private _loadLost = false;
 private _liftReached = false;
 private _liftDeadline = diag_tickTime + (((abs (_liftHeight - (_liftStart # 2))) / 1.5) max 30 min 90);
@@ -1029,6 +1216,30 @@ if (_loadLost) then {
 };
 if (_failureReason isNotEqualTo "") exitWith { [_failureReason] call _abort };
 
+if (_usingAttachFallback) then {
+  // Once the position-preserving load is clear of the ground, winch it into a
+  // normal transit profile over several seconds. This retains the fallback's
+  // reliability without the former second instantaneous shortening.
+  private _startOffset = _heli worldToModel (_wreck modelToWorld [0, 0, 0]);
+  private _bounds = boundingBoxReal _wreck;
+  private _wreckHeight = abs (((_bounds # 1) # 2) - ((_bounds # 0) # 2));
+  private _targetOffset = [0, 0, -((_wreckHeight max 2) / 2 + 10)];
+  private _winchSteps = 60;
+  for "_winchStep" from 1 to _winchSteps do {
+    private _progress = _winchStep / _winchSteps;
+    private _winchOffset = _startOffset vectorAdd (
+      (_targetOffset vectorDiff _startOffset) vectorMultiply _progress
+    );
+    _wreck attachTo [_heli, _winchOffset];
+    uiSleep 0.1;
+  };
+  [format [
+    "[RT] Attach-fallback load winched smoothly into its transit profile: startOffset=%1, finalOffset=%2.",
+    _startOffset,
+    _targetOffset
+  ]] call RT_fnc_debugLog;
+};
+
 [format [
   "[RT] Wreck secured at departure height: helicopter=%1, wreck=%2, nativeSling=%3, attachFallback=%4.",
   getPosATL _heli,
@@ -1041,7 +1252,7 @@ _heliGroup setSpeedMode "LIMITED";
 _heli flyInHeight _liftHeight;
 [] call _clearWaypoints;
 
-private _returnPos = +_basePos;
+private _returnPos = [_repairBayPos, _basePos] select _respawnMode;
 if (!_persistentAsset && {_respawnMode} && {(_returnPos distance2D _wreckPos) < 750}) then {
   private _departureDirection = _wreckPos getDir _returnPos;
   if ((_returnPos distance2D _wreckPos) < 1) then {
@@ -1082,27 +1293,154 @@ if (!(call _isOperational)) exitWith { ["helicopter was lost during return fligh
 if (_loadLost) exitWith { ["wreck sling disconnected during return flight"] call _abort };
 if (diag_tickTime > _deadline) exitWith { ["return flight timed out"] call _abort };
 
-_heli setSlingLoad objNull;
-detach _wreck;
-if (!isNull _dummy) then {
-  deleteVehicle _dummy;
-  _dummy = objNull;
-};
-
-if (_respawnMode) then {
-  [_heli, _heliGroup, _teamGroup, _wreck, objNull, true, [_landingPad, _insertionPad, _smoke]] call RT_fnc_cleanup;
+private _outcomeSucceeded = if (_respawnMode) then {
+  _heli setSlingLoad objNull;
+  detach _wreck;
+  if (!isNull _dummy) then {
+    deleteVehicle _dummy;
+    _dummy = objNull;
+  };
+  [_heli, _heliGroup, _teamGroup, _wreck, objNull, true, [_landingPad, _insertionPad, _smoke]] call RT_fnc_cleanup
 } else {
-  private _dropDirection = random 360;
-  private _dropPos = _basePos vectorAdd [25 * sin _dropDirection, 25 * cos _dropDirection, 0];
-  _dropPos set [2, 0];
-  _wreck setPosATL _dropPos;
-  _wreck setVectorUp (surfaceNormal _dropPos);
-  _wreck setDamage 0;
-  _wreck setFuel 1;
-  _wreck setVehicleAmmo 1;
-  _wreck engineOn false;
-  [format ["[RT] Vehicle returned to repair bay and repaired at %1.", _dropPos]] call RT_fnc_debugLog;
-  [_heli, _heliGroup, _teamGroup, _wreck, objNull, false, [_landingPad, _insertionPad, _smoke]] call RT_fnc_cleanup;
+  call {
+  // Hold a stable high shelf above the clear repair bay, then winch the load
+  // itself down to the measured surface. Forcing the Huron below the carried
+  // load's vertical separation can put an attached wreck under terrain.
+  call _releasePrecisionHover;
+  [] call _clearWaypoints;
+  private _deliveryHoverHeight = (RT_HOVER_ALT max 24) min 32;
+  private _deliveryHover = [
+    _heli,
+    _repairBayPos,
+    _deliveryHoverHeight,
+    180,
+    50,
+    "repair-bay delivery",
+    false,
+    true
+  ] call RT_fnc_nativePrecisionHover;
+  if (!(_deliveryHover # 0)) then {
+    _failureReason = format [
+      "helicopter could not establish the repair-bay delivery hover (position=%1, target=%2, minimumDistance=%3m)",
+      _deliveryHover # 1,
+      _repairBayPos,
+      (_deliveryHover # 2) toFixed 2
+    ];
+  };
+  if (_failureReason isNotEqualTo "") exitWith { [_failureReason] call _abort };
+
+  if (_usingSling) then {
+    if (!(["repair-bay controlled winch handoff"] call _engageAttachFallback)) then {
+      _failureReason = "native sling load could not transfer to the repair-bay winch";
+    };
+  };
+  if (!_usingAttachFallback) then {
+    _failureReason = "repair-bay delivery had no controllable attached load";
+  };
+  if (_failureReason isNotEqualTo "") exitWith { [_failureReason] call _abort };
+
+  private _deliveryStartOffset = _heli worldToModel (_wreck modelToWorld [0, 0, 0]);
+  private _deliverySurfacePosition = +_repairBayPos;
+  _deliverySurfacePosition set [2, (_wreckRestATLHeight max 0) + 0.5];
+  private _deliveryTargetOffset = _heli worldToModel _deliverySurfacePosition;
+  private _winchDistance = vectorMagnitude (
+    _deliveryTargetOffset vectorDiff _deliveryStartOffset
+  );
+  private _deliveryWinchSteps = ((ceil ((_winchDistance / 1.25) * 10)) max 80) min 300;
+  private _deliveryWinchStep = 0;
+  private _wreckLowered = false;
+  private _deliveryHoldHeight = (getPosATL _heli) # 2;
+  private _lastDeliveryHoldCommand = -1;
+  [format [
+    "[RT] Repair-bay winch lowering started: helicopterHeight=%1m, wreckHeight=%2m, distance=%3m, target=%4.",
+    _deliveryHoldHeight toFixed 2,
+    ((getPosATL _wreck) # 2) toFixed 2,
+    _winchDistance toFixed 2,
+    _deliverySurfacePosition
+  ]] call RT_fnc_debugLog;
+  while {
+    _deliveryWinchStep < _deliveryWinchSteps &&
+    {!_wreckLowered} &&
+    {call _isOperational} &&
+    {!isNull _wreck}
+  } do {
+    _deliveryWinchStep = _deliveryWinchStep + 1;
+    private _progress = _deliveryWinchStep / _deliveryWinchSteps;
+    private _deliveryOffset = _deliveryStartOffset vectorAdd (
+      (_deliveryTargetOffset vectorDiff _deliveryStartOffset) vectorMultiply _progress
+    );
+    _wreck attachTo [_heli, _deliveryOffset];
+    if ((diag_tickTime - _lastDeliveryHoldCommand) >= 1) then {
+      private _deliveryPilot = effectiveCommander _heli;
+      if (!isNull _deliveryPilot) then {
+        _deliveryPilot enableAI "MOVE";
+        doStop _deliveryPilot;
+      };
+      _heli engineOn true;
+      _heli limitSpeed 3;
+      _heli flyInHeight [_deliveryHoldHeight, true];
+      _lastDeliveryHoldCommand = diag_tickTime;
+    };
+    _wreckLowered = ((getPosATL _wreck) # 2) <= ((_wreckRestATLHeight max 0) + 0.75);
+    uiSleep 0.1;
+  };
+  if (isNull _wreck) then {
+    _failureReason = "wreck was lost during repair-bay winch lowering";
+  } else {
+    if (!(call _isOperational)) then {
+      _failureReason = "helicopter was lost during repair-bay winch lowering";
+    } else {
+      if (!_wreckLowered) then {
+        _failureReason = format [
+          "wreck did not reach the repair-bay surface (wreckATL=%1, targetATL=%2, helicopterATL=%3)",
+          getPosATL _wreck,
+          _deliverySurfacePosition,
+          getPosATL _heli
+        ];
+      };
+    };
+  };
+  if (_failureReason isNotEqualTo "") exitWith { [_failureReason] call _abort };
+
+  // Detaching preserves the load's current world position; retain only its
+  // orientation while parent-space ownership is released.
+  private _releaseVectorDir = vectorDir _wreck;
+  private _releaseVectorUp = vectorUp _wreck;
+  _heli setSlingLoad objNull;
+  detach _wreck;
+  _wreck setVectorDirAndUp [_releaseVectorDir, _releaseVectorUp];
+  if (!isNull _dummy) then {
+    deleteVehicle _dummy;
+    _dummy = objNull;
+  };
+  private _settledDeadline = diag_tickTime + 12;
+  waitUntil {
+    uiSleep 0.25;
+    isNull _wreck ||
+    {isTouchingGround _wreck && {vectorMagnitude (velocity _wreck) < 2}} ||
+    {diag_tickTime >= _settledDeadline}
+  };
+  if (!isNull _wreck) then {
+    _wreck setVariable ["RT_servicePhase", "DELIVERED", true];
+    [format [
+      "[RT] Wreck physically released at the rally repair bay: position=%1, touchingGround=%2, releaseHeight=%3m.",
+      getPosATL _wreck,
+      isTouchingGround _wreck,
+      ((getPosATL _wreck) # 2) toFixed 2
+    ]] call RT_fnc_debugLog;
+  };
+  [
+    _heli,
+    _heliGroup,
+    _teamGroup,
+    _wreck,
+    objNull,
+    false,
+    [_landingPad, _insertionPad, _smoke],
+    _wreck
+  ] call RT_fnc_cleanup;
+  _heli getVariable ["RT_lastServiceSucceeded", false]
+  }
 };
 
-true
+_outcomeSucceeded

@@ -65,7 +65,7 @@ class Mission
     class Item0
     {
       position[] = {2006.13, 0, 5786.72};
-      name = "RT_Helicopter_Rally_Marker";
+      name = "RT_Test_Placed_Helicopter_Rally";
       text = "Recovery Team Rally";
       type = "RT_Helicopter_Rally";
       angle = 90;
@@ -73,7 +73,7 @@ class Mission
     class Item1
     {
       position[] = {2038.13, 0, 5786.72};
-      name = "RT_Ready_Room_Marker";
+      name = "RT_Test_Placed_Ready_Room";
       text = "Recovery Team Ready Room";
       type = "RT_Ready_Room";
       angle = 90;

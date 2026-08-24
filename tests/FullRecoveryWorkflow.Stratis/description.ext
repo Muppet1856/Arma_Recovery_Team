@@ -12,3 +12,14 @@ class Header
   minPlayers = 1;
   maxPlayers = 1;
 };
+
+class Params
+{
+  class WreckCount
+  {
+    title = "Recovery count";
+    values[] = {1, 10};
+    texts[] = {"Focused repair return", "Full FIFO regression"};
+    default = 10;
+  };
+};

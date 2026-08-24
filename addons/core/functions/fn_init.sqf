@@ -8,7 +8,8 @@ if (isNil "RT_DEBUG_LOGGING") then { RT_DEBUG_LOGGING = false; };
 if (isNil "RT_USE_AUTOSCAN") then { RT_USE_AUTOSCAN = false; };
 if (isNil "RT_AUTOSCAN_INTERVAL") then { RT_AUTOSCAN_INTERVAL = 60; };
 if (isNil "RT_WRECK_RETENTION") then { RT_WRECK_RETENTION = 900; };
-if (isNil "RT_RECOVERY_MODE") then { RT_RECOVERY_MODE = "RESPAWN"; };
+if (isNil "RT_RECOVERY_MODE") then { RT_RECOVERY_MODE = "REPAIR"; };
+if (isNil "RT_ENGINEER_HELI_PICKUP_DISTANCE") then { RT_ENGINEER_HELI_PICKUP_DISTANCE = 750; };
 
 if (isNil "RT_HOVER_ALT") then { RT_HOVER_ALT = 30; };
 if (isNil "RT_CRUISE_ALT") then { RT_CRUISE_ALT = 60; };
@@ -67,6 +68,45 @@ missionNamespace setVariable ["RT_BASE_MODE", "PENDING", true];
 missionNamespace setVariable ["RT_BASE_INITIALIZING", false];
 missionNamespace setVariable ["RT_PERSISTENT_ASSET", []];
 
+// Remember where mission vehicles began before they can become wrecks. A
+// killed object only knows its crash position; the repair workflow needs this
+// origin to drive the restored vehicle back to its mission spawn.
+{
+  if (
+    (_x isKindOf "LandVehicle") ||
+    (_x isKindOf "Air") ||
+    (_x isKindOf "Ship")
+  ) then {
+    if (isNil {_x getVariable "RT_spawnPositionATL"}) then {
+      _x setVariable ["RT_spawnPositionATL", getPosATL _x, true];
+      _x setVariable ["RT_spawnDirection", getDir _x, true];
+      _x setVariable ["RT_spawnVectorDir", vectorDir _x, true];
+      _x setVariable ["RT_spawnVectorUp", vectorUp _x, true];
+    };
+  };
+} forEach vehicles;
+
+addMissionEventHandler ["EntityCreated", {
+  params ["_entity"];
+  if (
+    (_entity isKindOf "LandVehicle") ||
+    (_entity isKindOf "Air") ||
+    (_entity isKindOf "Ship")
+  ) then {
+    [_entity] spawn {
+      params ["_vehicle"];
+      // Let scripted spawners finish their initial placement first.
+      uiSleep 0.1;
+      if (!isNull _vehicle && {isNil {_vehicle getVariable "RT_spawnPositionATL"}}) then {
+        _vehicle setVariable ["RT_spawnPositionATL", getPosATL _vehicle, true];
+        _vehicle setVariable ["RT_spawnDirection", getDir _vehicle, true];
+        _vehicle setVariable ["RT_spawnVectorDir", vectorDir _vehicle, true];
+        _vehicle setVariable ["RT_spawnVectorUp", vectorUp _vehicle, true];
+      };
+    };
+  };
+}];
+
 addMissionEventHandler ["EntityKilled", {
   params ["_killed"];
   [_killed] call RT_fnc_tagWreck;
@@ -96,6 +136,8 @@ addMissionEventHandler ["EntityKilled", {
 // off-map disposable workflow without creating an idle vehicle.
 [] spawn {
   waitUntil { uiSleep 0.1; time > 0 };
+  // Give Eden/SP mission entities and markers one frame to finish publishing.
+  uiSleep 0.1;
   [] call RT_fnc_initializeBase;
 };
 

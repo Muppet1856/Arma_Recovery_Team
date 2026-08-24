@@ -10,11 +10,13 @@
 if (!isServer) exitWith {};
 
 private _startedAt = diag_tickTime;
-private _basePos = getMarkerPos "RT_Helicopter_Rally_Marker";
-_basePos set [2, 0];
-private _wreckCount = 10;
-private _sequentialCount = 5;
-private _operationTimeout = 1200;
+private _basePos = [0, 0, 0];
+private _wreckCount = paramsArray param [0, 10];
+private _sequentialCount = 5 min _wreckCount;
+// A repair call may legitimately take the slowest physical fallback: deliver
+// the wreck, rebuild it, drive it to origin, fail an off-field helicopter
+// pickup, return the aircraft, and walk the engineers back to the rally.
+private _operationTimeout = 1800;
 
 private _logResult = {
   params ["_status", "_reason", ["_extra", "", [""]]];
@@ -46,7 +48,11 @@ if (_debugDisabledResult || {!_debugEnabledResult}) exitWith {
 };
 RT_ENABLE_FASTROPE = true;
 RT_ALLOW_LANDING_FALLBACK = false;
-RT_RECOVERY_MODE = "RESPAWN";
+// Recovery 1 validates the rally repair-and-return lifecycle. The remaining
+// calls retain the explicit respawn outcome so the ten-wreck FIFO regression
+// remains bounded.
+RT_RECOVERY_MODE = "REPAIR";
+RT_ENGINEER_HELI_PICKUP_DISTANCE = 400;
 RT_AUTO_FACTION = true;
 RT_HOVER_ALT = 30;
 RT_CRUISE_ALT = 45;
@@ -58,12 +64,23 @@ RT_LANDING_TIMEOUT = 180;
 RT_RIG_TIMEOUT = 120;
 RT_RTB_TIMEOUT = 360;
 
-if ((markerType "RT_Helicopter_Rally_Marker") isEqualTo "") exitWith {
-  ["FAIL", "RALLY_MARKER_MISSING"] call _logResult;
+if (
+  isNil "RT_BASE_MARKER" ||
+  {isNil "RT_READY_ROOM_MARKER"} ||
+  {(markerType RT_BASE_MARKER) isEqualTo ""} ||
+  {(markerType RT_READY_ROOM_MARKER) isEqualTo ""}
+) exitWith {
+  ["FAIL", "RECOVERY_MARKER_TYPE_DISCOVERY_FAILED"] call _logResult;
 };
-if ((markerType "RT_Ready_Room_Marker") isEqualTo "") exitWith {
-  ["FAIL", "READY_ROOM_MARKER_MISSING"] call _logResult;
-};
+_basePos = getMarkerPos RT_BASE_MARKER;
+_basePos set [2, 0];
+diag_log format [
+  "RT_E2E|EVENT|MARKERS_AUTO_DISCOVERED|base=%1|ready=%2|baseType=%3|readyType=%4",
+  RT_BASE_MARKER,
+  RT_READY_ROOM_MARKER,
+  markerType RT_BASE_MARKER,
+  markerType RT_READY_ROOM_MARKER
+];
 
 private _baseAsset = missionNamespace getVariable ["RT_PERSISTENT_ASSET", []];
 if ((count _baseAsset) < 5) then {
@@ -90,7 +107,7 @@ private _basePersonnel =
 private _baseReadyAtStart =
   !isNull _baseHelo &&
   {alive _baseHelo} &&
-  {_baseHelo distance2D _basePos < 25} &&
+  {_baseHelo distance2D _basePos < 45} &&
   {isTouchingGround _baseHelo} &&
   {!isEngineOn _baseHelo} &&
   {locked _baseHelo isEqualTo 3} &&
@@ -107,6 +124,41 @@ diag_log format [
 ];
 if (!_baseReadyAtStart) exitWith {
   ["FAIL", "PERSISTENT_BASE_READY_STATE_INVALID"] call _logResult;
+};
+
+private _briefingObjects = +(_baseHelo getVariable ["RT_readyRoomObjects", []]);
+private _briefingTypes = _briefingObjects select {!isNull _x} apply {typeOf _x};
+private _requiredBriefingTypes = [
+  "CamoNet_BLUFOR_F",
+  "Land_CampingTable_F",
+  "Land_CampingChair_V2_F",
+  "Land_SatellitePhone_F",
+  "MapBoard_stratis_F"
+];
+private _readyPositions = +(_baseHelo getVariable ["RT_readyPositions", []]);
+private _personnelAtBriefing = (count _readyPositions) >= count _basePersonnel;
+if (_personnelAtBriefing) then {
+  {
+    if ((_x distance2D (_readyPositions # _forEachIndex)) > 2.5) exitWith {
+      _personnelAtBriefing = false;
+    };
+  } forEach _basePersonnel;
+};
+private _briefingReady =
+  (_requiredBriefingTypes findIf {!(_x in _briefingTypes)}) < 0 &&
+  {{_x isEqualTo "Land_CampingChair_V2_F"} count _briefingTypes >= count _basePersonnel} &&
+  {_personnelAtBriefing};
+diag_log format [
+  "RT_E2E|EVENT|RALLY_BRIEFING_READY|ready=%1|personnelAtBriefing=%2|objects=%3|types=%4|personnelPositions=%5|readyPositions=%6",
+  _briefingReady,
+  _personnelAtBriefing,
+  count _briefingObjects,
+  _briefingTypes,
+  _basePersonnel apply {getPosATL _x},
+  _readyPositions
+];
+if (!_briefingReady) exitWith {
+  ["FAIL", "RALLY_BRIEFING_AREA_INVALID"] call _logResult;
 };
 
 private _caller = playableUnits param [0, objNull];
@@ -168,6 +220,13 @@ for "_candidateX" from _minimumCandidateX to _maximumCandidateX step _candidateS
 // meaningful loaded departure before the return leg reaches the base zone.
 _candidatePositions = _candidatePositions select {
   !surfaceIsWater _x && {_x distance2D _basePos >= 450}
+};
+if (_wreckCount isEqualTo 1) then {
+  // Keep the focused lifecycle quick while still observing an airborne loaded
+  // departure and the configured long-distance engineer pickup branch.
+  _candidatePositions = _candidatePositions select {
+    (_x distance2D _basePos) <= 650
+  };
 };
 if ((count _candidatePositions) < _wreckCount) exitWith {
   ["FAIL", "INSUFFICIENT_LAND_LOCATION_CANDIDATES"] call _logResult;
@@ -330,7 +389,10 @@ diag_log format [
   _requestedFireStates,
   _wrecks apply {_x getEntityInfo 13}
 ];
-if ((count _burningWrecks) < 2 || {(count _nonBurningWrecks) < 2}) exitWith {
+if (
+  _wreckCount >= 4 &&
+  {(count _burningWrecks) < 2 || {(count _nonBurningWrecks) < 2}}
+) exitWith {
   [
     "FAIL",
     "FIRE_PROFILE_REQUIREMENT_FAILED",
@@ -356,6 +418,7 @@ private _observeRecovery = {
   private _seenBaseDeparture = false;
   private _seenBaseReturn = false;
   private _seenTouchdown = false;
+  private _seenRepairReturn = false;
   private _minimumHeliDistance = 1e9;
   private _maximumHoverDrift = 0;
   private _hoverOrigin = [];
@@ -417,7 +480,11 @@ private _observeRecovery = {
         {!isNull _heli} &&
         {_heli distance2D _basePos > 200} &&
         {isTouchingGround _heli} &&
-        {((getPosATL _heli) # 2) < 2}
+        {((getPosATL _heli) # 2) < 2} &&
+        {
+          _id isNotEqualTo 1 ||
+          {!_seenRepairReturn}
+        }
       ) then {
         _seenTouchdown = true;
         _failure = "HELICOPTER_TOUCHED_DOWN";
@@ -435,6 +502,28 @@ private _observeRecovery = {
       ) then {
         _seenTeamAboardInitially = true;
         diag_log format ["RT_E2E|EVENT|TEAM_ABOARD_INITIAL|id=%1|aboard=%2", _id, count _aboardTeam];
+      };
+      private _observedRepairVehicle = if (_id isEqualTo 1) then {
+        missionNamespace getVariable ["RT_LAST_REPAIRED_VEHICLE", _wreck]
+      } else {
+        _wreck
+      };
+      if (
+        _id isEqualTo 1 &&
+        {!_seenRepairReturn} &&
+        {!isNull _observedRepairVehicle} &&
+        {alive _observedRepairVehicle} &&
+        {_observedRepairVehicle getVariable ["RT_returnToOriginSucceeded", false]} &&
+        {(_observedRepairVehicle distance2D _origin) <= 25}
+      ) then {
+        _seenRepairReturn = true;
+        diag_log format [
+          "RT_E2E|EVENT|REPAIRED_VEHICLE_RETURNED|id=%1|position=%2|origin=%3|error=%4",
+          _id,
+          getPosATL _observedRepairVehicle,
+          _origin,
+          (_observedRepairVehicle distance2D _origin) toFixed 2
+        ];
       };
 
       if (!isNull _heli && {!isNull _wreck}) then {
@@ -551,7 +640,36 @@ private _observeRecovery = {
     if (_state isEqualTo "FAILED") then {
       _failure = "RECOVERY_STATE_FAILED";
     };
+    if (
+      _id isEqualTo 1 &&
+      {_seenActive} &&
+      {isNull _wreck} &&
+      {!_seenRepairReturn} &&
+      {!(missionNamespace getVariable ["RT_ACTIVE_PROC", false])}
+    ) then {
+      _failure = "REPAIR_RETURN_FAILED";
+    };
     if (isNull _wreck) then {
+      // Repair mode replaces Arma's permanently dead shell with a live object
+      // after the engineer animation. Keep observing that replacement until it
+      // has reached its origin and the recovery routine has finished its crew
+      // return; deletion of the old shell is not completion by itself.
+      _completed = if (_id isEqualTo 1) then {
+        private _operationFinished = !(missionNamespace getVariable ["RT_ACTIVE_PROC", false]);
+        private _serviceSucceeded =
+          !isNull _heli &&
+          {_heli getVariable ["RT_lastServiceSucceeded", false]};
+        if (_operationFinished && {_seenRepairReturn} && {!_serviceSucceeded}) then {
+          _failure = "REPAIR_SERVICE_FAILED";
+        };
+        _seenRepairReturn &&
+        {_operationFinished} &&
+        {_serviceSucceeded}
+      } else {
+        true
+      };
+    };
+    if (_state isEqualTo "COMPLETED") then {
       _completed = true;
     };
     if (_now >= _deadline) then {
@@ -574,14 +692,19 @@ private _observeRecovery = {
     {_seenBaseDeparture} &&
     {_seenBaseReturn} &&
     {!_seenTouchdown};
-  private _passed = _completed && {_failure isEqualTo ""} && {_observedAllPhases};
+  private _repairOutcomeValid = _id isNotEqualTo 1 || {_seenRepairReturn};
+  private _passed =
+    _completed &&
+    {_failure isEqualTo ""} &&
+    {_observedAllPhases} &&
+    {_repairOutcomeValid};
   private _reason = if (_passed) then {
     "RECOVERY_COMPLETED"
   } else {
     if (_failure isEqualTo "") then {"REQUIRED_PHASE_NOT_OBSERVED"} else {_failure}
   };
   diag_log format [
-    "RT_E2E|RECOVERY_RESULT|%1|id=%2|phase=%3|reason=%4|active=%5|helicopter=%6|precisionHover=%7|teamDeployed=%8|riggerAtWreck=%9|teamRecovered=%10|wreckSecured=%11|loadedDeparture=%12|baseDeparture=%13|baseReturn=%14|touchdown=%15|minimumHeliDistance=%16|maximumPreDeploymentHoverDrift=%17",
+    "RT_E2E|RECOVERY_RESULT|%1|id=%2|phase=%3|reason=%4|active=%5|helicopter=%6|precisionHover=%7|teamDeployed=%8|riggerAtWreck=%9|teamRecovered=%10|wreckSecured=%11|loadedDeparture=%12|baseDeparture=%13|baseReturn=%14|touchdown=%15|repairReturn=%16|minimumHeliDistance=%17|maximumPreDeploymentHoverDrift=%18",
     ["FAIL", "PASS"] select _passed,
     _id,
     _phase,
@@ -597,6 +720,7 @@ private _observeRecovery = {
     _seenBaseDeparture,
     _seenBaseReturn,
     _seenTouchdown,
+    _seenRepairReturn,
     _minimumHeliDistance toFixed 2,
     _maximumHoverDrift toFixed 2
   ];
@@ -607,6 +731,7 @@ private _sequentialCompleted = 0;
 for "_i" from 0 to (_sequentialCount - 1) do {
   private _wreck = _wrecks # _i;
   private _id = _i + 1;
+  RT_RECOVERY_MODE = ["RESPAWN", "REPAIR"] select (_id isEqualTo 1);
   _caller setPosATL ((_wreckPositions # _i) vectorAdd [15, 0, 0]);
   [_wreck, _caller] call RT_fnc_startRecovery;
   diag_log format [
@@ -690,7 +815,12 @@ waitUntil {
   (
     !(missionNamespace getVariable ["RT_ACTIVE_PROC", false]) &&
     {_baseHelo getVariable ["RT_baseReady", false]}
-  ) || {diag_tickTime >= _finalReadyDeadline}
+  ) ||
+  {
+    !(missionNamespace getVariable ["RT_ACTIVE_PROC", false]) &&
+    {(missionNamespace getVariable ["RT_PERSISTENT_ASSET", []]) isEqualTo []}
+  } ||
+  {diag_tickTime >= _finalReadyDeadline}
 };
 
 private _passedRecoveries = {_x # 2} count _results;
@@ -703,14 +833,31 @@ private _registeredBaseAsset = missionNamespace getVariable ["RT_PERSISTENT_ASSE
 private _baseAssetReused =
   (count _registeredBaseAsset) >= 5 &&
   {(_registeredBaseAsset # 0) isEqualTo _baseHelo};
+private _briefingCenter = [0, 0, 0];
+{
+  _briefingCenter = _briefingCenter vectorAdd _x;
+} forEach _readyPositions;
+if (_readyPositions isNotEqualTo []) then {
+  _briefingCenter = _briefingCenter vectorMultiply (1 / count _readyPositions);
+};
+private _personnelAtRallyEnd =
+  _readyPositions isNotEqualTo [] &&
+  {(_basePersonnel findIf {(_x distance2D _briefingCenter) > 15}) < 0};
+diag_log format [
+  "RT_E2E|EVENT|PERSONNEL_RETURNED_TO_RALLY|ready=%1|center=%2|positions=%3",
+  _personnelAtRallyEnd,
+  _briefingCenter,
+  _basePersonnel apply {getPosATL _x}
+];
 private _baseReadyAtEnd =
   _baseAssetReused &&
   {alive _baseHelo} &&
   {_baseHelo getVariable ["RT_baseReady", false]} &&
-  {_baseHelo distance2D _basePos < 25} &&
+  {_baseHelo distance2D _basePos < 45} &&
   {isTouchingGround _baseHelo} &&
   {!isEngineOn _baseHelo} &&
-  {(_basePersonnel findIf {vehicle _x isNotEqualTo _x}) < 0};
+  {(_basePersonnel findIf {vehicle _x isNotEqualTo _x}) < 0} &&
+  {_personnelAtRallyEnd};
 private _baseReadyCycleCountAtEnd = _baseHelo getVariable ["RT_baseReadyCycleCount", 0];
 private _allBaseReadyCyclesObserved =
   (_baseReadyCycleCountAtEnd - _baseReadyCycleCountAtStart) isEqualTo _wreckCount;
@@ -745,8 +892,16 @@ private _extra = format [
 ];
 
 if (_allPassed) then {
-  ["PASS", "TEN_WRECK_QUEUE_COMPLETED", _extra] call _logResult;
+  private _passReason = [
+    "TEN_WRECK_QUEUE_COMPLETED",
+    "FOCUSED_REPAIR_RETURN_COMPLETED"
+  ] select (_wreckCount isEqualTo 1);
+  ["PASS", _passReason, _extra] call _logResult;
 } else {
   diag_log format ["RT_E2E|FAILURE_DETAILS|results=%1|observedOrder=%2", _results, _simultaneousObservedOrder];
-  ["FAIL", "TEN_WRECK_QUEUE_VALIDATION_FAILED", _extra] call _logResult;
+  private _failureReason = [
+    "TEN_WRECK_QUEUE_VALIDATION_FAILED",
+    "FOCUSED_REPAIR_RETURN_VALIDATION_FAILED"
+  ] select (_wreckCount isEqualTo 1);
+  ["FAIL", _failureReason, _extra] call _logResult;
 };

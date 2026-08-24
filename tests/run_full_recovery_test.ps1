@@ -2,7 +2,7 @@
 param(
   [int] $TimeoutSeconds = 7800,
   [int] $Port = 2317,
-  [ValidateSet("Rally", "OffMap", "Tanoa")]
+  [ValidateSet("Rally", "Repair", "OffMap", "Tanoa")]
   [string] $TestMode = "Rally"
 )
 
@@ -14,6 +14,7 @@ $serverExe = Join-Path $armaRoot "arma3server_x64.exe"
 $missionFolderName = switch ($TestMode) {
   "OffMap" { "OffMapRecoveryWorkflow.Stratis" }
   "Tanoa" { "FullRecoveryWorkflow.Tanoa" }
+  "Repair" { "FullRecoveryWorkflow.Stratis" }
   default { "FullRecoveryWorkflow.Stratis" }
 }
 $missionSource = Join-Path $PSScriptRoot $missionFolderName
@@ -21,11 +22,13 @@ $missionDestination = Join-Path $armaRoot "MPMissions\$missionFolderName"
 $serverConfig = switch ($TestMode) {
   "OffMap" { Join-Path $PSScriptRoot "offmap-recovery-server.cfg" }
   "Tanoa" { Join-Path $PSScriptRoot "full-recovery-tanoa-server.cfg" }
+  "Repair" { Join-Path $PSScriptRoot "repair-recovery-server.cfg" }
   default { Join-Path $PSScriptRoot "full-recovery-server.cfg" }
 }
 $profileName = switch ($TestMode) {
   "OffMap" { "OffMapRecoveryWorkflow" }
   "Tanoa" { "FullRecoveryWorkflowTanoa" }
+  "Repair" { "FocusedRepairReturn" }
   default { "FullRecoveryWorkflow" }
 }
 $resultPrefix = if ($TestMode -eq "OffMap") { "RT_OFFMAP_E2E" } else { "RT_E2E" }

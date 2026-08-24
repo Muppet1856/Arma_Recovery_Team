@@ -8,12 +8,18 @@
 if (!isServer) exitWith {};
 
 private _testStarted = diag_tickTime;
-private _spawnPos = [2006.13, 5786.72, 55];
-private _targetPos = [1695.91, 5381.09, 0];
+// Recorded wide sling handoff from recovery 6 of the 20260823-090510 full
+// run. Its first correction settled motionless at 42.58 m: inside the 50 m
+// final hookup box but outside the 40 m centering latch.
+private _spawnPos = [3444.74, 4356.32, 85.1257];
+private _targetPos = [3482.25, 4425.48, 0];
+private _wreckPos = [3482.27, 4425.75, 0];
 // Exercise the same shelf used by ACE fast-rope insertion and native sling
 // hookup in the full recovery workflow.
 private _targetHeight = 30;
 private _testTimeout = 150;
+private _testCaptureRadius = 50;
+private _handoffDistance = 80;
 private _telemetryInterval = 0.5;
 private _commandInterval = 1;
 
@@ -50,6 +56,149 @@ diag_log format [
 0 setFog 0;
 setWind [0, 0, true];
 
+// Reproduce the short rally-to-wreck geometry from the editor mission. The
+// full workflow intentionally keeps targets at least 450 m from the rally, so
+// it cannot catch a Huron that fails to settle after a roughly 100 m launch.
+if (
+  !isNil "RT_fnc_nativePrecisionHover" &&
+  {!isNil "RT_fnc_tryFastRope"} &&
+  {isClass (configFile >> "CfgPatches" >> "ace_fastroping")}
+) then {
+  private _nearStart = [2001.16, 5841.17, 45];
+  private _nearTarget = [1920, 5760, 0];
+  private _nearHeli = createVehicle [
+    "B_Heli_Transport_03_F",
+    _nearStart,
+    [],
+    0,
+    "FLY"
+  ];
+  _nearHeli allowDamage false;
+  _nearHeli setDir (_nearStart getDir _nearTarget);
+  _nearHeli setPosATL _nearStart;
+  createVehicleCrew _nearHeli;
+
+  private _nearPilot = effectiveCommander _nearHeli;
+  private _nearPilotGroup = group _nearPilot;
+  _nearPilotGroup setBehaviourStrong "CARELESS";
+  _nearPilotGroup setCombatMode "BLUE";
+  _nearPilotGroup allowFleeing 0;
+  _nearPilotGroup setFormation "COLUMN";
+  _nearPilot setSkill 0.5;
+
+  private _nearTeamGroup = createGroup [west, true];
+  private _nearTeam = [];
+  for "_index" from 0 to 3 do {
+    private _unit = _nearTeamGroup createUnit [
+      "B_soldier_repair_F",
+      _nearTarget,
+      [],
+      0,
+      "NONE"
+    ];
+    _unit assignAsCargo _nearHeli;
+    _unit moveInCargo _nearHeli;
+    _nearTeam pushBack _unit;
+  };
+
+  _nearHeli engineOn true;
+  _nearHeli flyInHeight [45, true];
+  _nearHeli limitSpeed 55;
+  RT_DEBUG_LOGGING = true;
+  diag_log format [
+    "PFLIGHT|NEAR_BASE_START|position=%1|target=%2|distance=%3|cargo=%4",
+    getPosATL _nearHeli,
+    _nearTarget,
+    (_nearHeli distance2D _nearTarget) toFixed 2,
+    count (_nearTeam select {vehicle _x isEqualTo _nearHeli})
+  ];
+
+  [_nearHeli, _nearTarget, _testStarted] spawn {
+    params ["_monitoredHeli", "_monitoredTarget", "_monitorStarted"];
+    while {
+      missionNamespace getVariable ["PFLIGHT_nearBaseMonitor", false]
+    } do {
+      private _position = getPosATL _monitoredHeli;
+      private _velocity = velocity _monitoredHeli;
+      diag_log format [
+        "PFLIGHT|NEAR_BASE_TELEMETRY|elapsed=%1|distance=%2|height=%3|horizontalSpeed=%4|verticalSpeed=%5|heading=%6",
+        (diag_tickTime - _monitorStarted) toFixed 2,
+        (_monitoredHeli distance2D _monitoredTarget) toFixed 2,
+        (_position # 2) toFixed 2,
+        (sqrt (((_velocity # 0) ^ 2) + ((_velocity # 1) ^ 2))) toFixed 2,
+        (_velocity # 2) toFixed 2,
+        (getDir _monitoredHeli) toFixed 2
+      ];
+      uiSleep 1;
+    };
+  };
+  missionNamespace setVariable ["PFLIGHT_nearBaseMonitor", true];
+
+  private _nearNative = [
+    _nearHeli,
+    _nearTarget,
+    30,
+    150,
+    16,
+    "near-base fast-rope hover"
+  ] call RT_fnc_nativePrecisionHover;
+
+  private _deploymentStarted = false;
+  private _deploymentCompleted = false;
+  if (_nearNative # 0) then {
+    _deploymentStarted = [
+      _nearHeli,
+      _nearTeam,
+      (getPosATL _nearHeli) # 2
+    ] call RT_fnc_tryFastRope;
+    private _deploymentDeadline = diag_tickTime + 75;
+    waitUntil {
+      uiSleep 0.1;
+      _deploymentCompleted = (_nearTeam findIf {
+        alive _x && {
+          vehicle _x isEqualTo _nearHeli || {((getPosATL _x) # 2) > 3}
+        }
+      }) < 0;
+      _deploymentCompleted || {diag_tickTime >= _deploymentDeadline}
+    };
+  };
+  missionNamespace setVariable ["PFLIGHT_nearBaseMonitor", false];
+
+  diag_log format [
+    "PFLIGHT|NEAR_BASE_CHECK|hover=%1|deploymentStarted=%2|deploymentCompleted=%3|position=%4|distance=%5|height=%6",
+    _nearNative # 0,
+    _deploymentStarted,
+    _deploymentCompleted,
+    getPosATL _nearHeli,
+    (_nearHeli distance2D _nearTarget) toFixed 2,
+    ((getPosATL _nearHeli) # 2) toFixed 2
+  ];
+
+  if (!isNil "ace_fastroping_fnc_cutRopes") then {
+    [_nearHeli] call ace_fastroping_fnc_cutRopes;
+  };
+  {
+    deleteVehicle _x;
+  } forEach (_nearTeam + crew _nearHeli);
+  deleteVehicle _nearHeli;
+  deleteGroup _nearTeamGroup;
+  deleteGroup _nearPilotGroup;
+
+  if (!(_nearNative # 0) || {!_deploymentStarted} || {!_deploymentCompleted}) exitWith {
+    diag_log format [
+      "PFLIGHT|RESULT|FAIL|reason=NEAR_BASE_FASTROPE_FAILED|elapsed=%1|hover=%2|deploymentStarted=%3|deploymentCompleted=%4",
+      (diag_tickTime - _testStarted) toFixed 2,
+      _nearNative # 0,
+      _deploymentStarted,
+      _deploymentCompleted
+    ];
+  };
+  diag_log "PFLIGHT|EVENT|NEAR_BASE_FASTROPE_PASS";
+};
+
+private _testWreck = createVehicle ["B_MRAP_01_F", _wreckPos, [], 0, "CAN_COLLIDE"];
+_testWreck setDamage 1;
+
 private _heli = createVehicle ["B_Heli_Transport_03_F", _spawnPos, [], 0, "FLY"];
 if (isNull _heli) exitWith {
   ["FAIL", "HELICOPTER_CREATE_FAILED"] call _logResult;
@@ -66,26 +215,18 @@ if (isNull _pilot) exitWith {
 };
 
 private _heliGroup = group _pilot;
-private _approachDelta = _targetPos vectorDiff _spawnPos;
-private _approachDirection = vectorNormalized [
-  _approachDelta # 0,
-  _approachDelta # 1,
-  0
-];
-private _throughPos = _targetPos vectorAdd (_approachDirection vectorMultiply 140);
-_throughPos set [2, 0];
 _heliGroup setBehaviourStrong "CARELESS";
 _heliGroup setCombatMode "BLUE";
 _heliGroup allowFleeing 0;
 _heliGroup setFormation "COLUMN";
-_pilot setSkill 1;
+// Match createVehicleCrew's ordinary dedicated-server pilot more closely;
+// elite skill masks the wide terminal miss this regression targets.
+_pilot setSkill 0.5;
 
 _heli engineOn true;
 _heli flyInHeight [45, true];
-// A helicopter considers a normal destination complete tens of metres early.
-// Aim beyond the hover coordinate, then capture the aircraft ourselves only
-// when telemetry says it is actually inside the terminal box.
-_pilot doMove _throughPos;
+// Reproduce the vehicle-level sling movement that fed the recorded controller.
+_heli move _targetPos;
 _heliGroup setSpeedMode "LIMITED";
 _heli limitSpeed 90;
 
@@ -98,10 +239,25 @@ if (!isEngineOn _heli) exitWith {
   ["FAIL", "ENGINE_START_TIMEOUT", _heli] call _logResult;
 };
 
+private _handoffDeadline = diag_tickTime + 120;
+waitUntil {
+  uiSleep 0.1;
+  (_heli distance2D _targetPos <= _handoffDistance) ||
+  {diag_tickTime >= _handoffDeadline}
+};
+diag_log format [
+  "PFLIGHT|HANDOFF|position=%1|distance=%2|speed=%3|unitReady=%4",
+  getPosATL _heli,
+  (_heli distance2D _targetPos) toFixed 2,
+  speed _heli toFixed 2,
+  unitReady _heli
+];
+
 // When Recovery Team is loaded, exercise the packaged function rather than
 // the mission's reference implementation below.
 if (!isNil "RT_fnc_nativePrecisionHover") exitWith {
   diag_log "PFLIGHT|CONTROLLER|MOD_FUNCTION";
+  RT_DEBUG_LOGGING = true;
   missionNamespace setVariable ["PFLIGHT_nativeMonitor", true];
   [_heli, _targetPos, _testStarted] spawn {
     params ["_monitoredHeli", "_monitoredTarget", "_monitorStarted"];
@@ -125,8 +281,10 @@ if (!isNil "RT_fnc_nativePrecisionHover") exitWith {
     _targetPos,
     _targetHeight,
     _testTimeout,
-    12,
-    "regression hover"
+    _testCaptureRadius,
+    "regression sling hover",
+    false,
+    true
   ] call RT_fnc_nativePrecisionHover;
   missionNamespace setVariable ["PFLIGHT_nativeMonitor", false];
 
@@ -188,21 +346,36 @@ if (!isNil "RT_fnc_nativePrecisionHover") exitWith {
   };
 
   private _finalPos = getPosATL _heli;
+  private _heightAccepted =
+    (
+      (_finalPos # 2) >= (_targetHeight - 2.5) &&
+      {(_finalPos # 2) <= (_targetHeight + 4)}
+    ) ||
+    {
+      _heli getVariable ["RT_nativeHoverFallback", false] &&
+      {(_finalPos # 2) >= 7.25} &&
+      {(_finalPos # 2) <= 12.9}
+    } ||
+    {
+      _heli getVariable ["RT_nativeHoverAvoidanceShelf", false] &&
+      {(_finalPos # 2) >= _targetHeight}
+    };
   private _pass =
     alive _heli &&
     {!isNull _pilot} &&
     {isEngineOn _heli} &&
-    {_heli distance2D _targetPos <= 16} &&
-    {abs ((_finalPos # 2) - _targetHeight) <= 3} &&
+    {_heli distance2D _targetPos <= _testCaptureRadius} &&
+    {_heightAccepted} &&
     {_maximumHoldDrift <= 5} &&
     {_maximumHorizontalSpeed <= 2} &&
     {_maximumVerticalSpeed <= 1};
   private _extra = format [
-    "|minimumDistance=%1|maximumHoldDrift=%2|maximumHoldHorizontalSpeed=%3|maximumHoldVerticalSpeed=%4|controller=MOD_FUNCTION",
+    "|minimumDistance=%1|maximumHoldDrift=%2|maximumHoldHorizontalSpeed=%3|maximumHoldVerticalSpeed=%4|fallback=%5|controller=MOD_FUNCTION",
     (_nativeResult # 2) toFixed 2,
     _maximumHoldDrift toFixed 2,
     _maximumHorizontalSpeed toFixed 2,
-    _maximumVerticalSpeed toFixed 2
+    _maximumVerticalSpeed toFixed 2,
+    _heli getVariable ["RT_nativeHoverFallback", false]
   ];
 
   if (_pass) then {

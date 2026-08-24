@@ -224,35 +224,19 @@ if (_rallyMode) then {
   };
   _readyAnchor set [2, 0];
 
-  private _readyPositions = [];
-  private _readyDirections = [];
-  private _readyObjects = [];
   private _personnel = _crewUnits + _teamUnits;
-  {
-    private _column = _forEachIndex mod 4;
-    private _row = floor (_forEachIndex / 4);
-    private _rightOffset = (_column - 1.5) * 2;
-    private _backOffset = _row * 2;
-    private _readyPos = _readyAnchor vectorAdd [
-      (_rightOffset * sin (_readyDir + 90)) - (_backOffset * sin _readyDir),
-      (_rightOffset * cos (_readyDir + 90)) - (_backOffset * cos _readyDir),
-      0
-    ];
-    _readyPos set [2, 0];
-    _readyPositions pushBack _readyPos;
-    _readyDirections pushBack _readyDir;
-
-    private _chair = createVehicle ["Land_CampingChair_V2_F", _readyPos, [], 0, "CAN_COLLIDE"];
-    if (!isNull _chair) then {
-      _chair setDir _readyDir;
-      _chair allowDamage false;
-      _readyObjects pushBack _chair;
-    };
-  } forEach _personnel;
+  private _briefingArea = [
+    _readyAnchor,
+    _readyDir,
+    count _personnel,
+    _effectiveSide
+  ] call RT_fnc_createRallyBriefingArea;
+  _briefingArea params ["_readyPositions", "_readyDirections", "_readyObjects", "_readyChairs"];
 
   private _basePad = createVehicle ["Land_HelipadEmpty_F", _basePos, [], 0, "CAN_COLLIDE"];
   _heli setVariable ["RT_readyPositions", _readyPositions];
   _heli setVariable ["RT_readyDirections", _readyDirections];
+  _heli setVariable ["RT_readyChairs", _readyChairs];
   _heli setVariable ["RT_readyRoomObjects", _readyObjects];
   _heli setVariable ["RT_baseHelipad", _basePad];
   missionNamespace setVariable ["RT_PERSISTENT_ASSET", _asset];

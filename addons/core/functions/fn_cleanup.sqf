@@ -6,7 +6,8 @@ params [
   ["_wreck", objNull, [objNull]],
   ["_dummy", objNull, [objNull]],
   ["_deleteWreck", false, [false]],
-  ["_extras", [], [[]]]
+  ["_extras", [], [[]]],
+  ["_repairWreck", objNull, [objNull]]
 ];
 
 if (!isNull _heli) then {
@@ -46,10 +47,18 @@ private _persistentAsset =
   {_heli getVariable ["RT_isPersistentBaseAsset", false]};
 private _persistentReturned = false;
 if (_persistentAsset) then {
+  // Keep a surviving rally aircraft recoverable after AI hover/landing scrapes.
+  // Engineers service this persistent asset before it is judged mobile enough
+  // to return; otherwise a minor rotor or wheel hit deletes the whole base.
+  if (alive _heli) then {
+    _heli setDamage 0;
+    _heli setFuel 1;
+    _heli setVehicleAmmo 1;
+  };
   _persistentReturned =
     alive _heli &&
     {canMove _heli} &&
-    {[_heli, _heliGroup, _teamGroup] call RT_fnc_returnBaseAsset};
+    {[_heli, _heliGroup, _teamGroup, _repairWreck] call RT_fnc_returnBaseAsset};
 };
 if (_persistentReturned) exitWith { true };
 

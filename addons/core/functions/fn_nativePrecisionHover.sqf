@@ -27,6 +27,18 @@ if (isNull _pilot || {!alive _pilot}) exitWith {
 };
 
 private _group = group _pilot;
+// Rejoining one member to its existing multi-unit group is Arma's strongest
+// native "return to formation" reset. It clears a completed/intercepting group
+// move without replacing the persistent crew group used by the caller.
+private _resetPilotPlanner = {
+  if ((count units _group) > 1) then {
+    [_pilot] joinSilent _group;
+    _group selectLeader _pilot;
+  } else {
+    _pilot doFollow leader _group;
+  };
+  _pilot enableAI "MOVE";
+};
 private _target = +_targetPos;
 _target set [2, 0];
 
@@ -36,16 +48,23 @@ _target set [2, 0];
 // the aircraft to descend to rope reach over the wreck.
 private _commandedHeight = ((_requestedHeight min 32) max 7);
 private _minimumMeasuredATL = ((_commandedHeight - 2.5) max 7.25);
-private _maximumMeasuredATL = _commandedHeight + 3;
+// A native Huron shelf can settle a few metres above the requested altitude.
+// Accept up to +4 m; anything higher is handled by the refusal fallback below.
+private _maximumMeasuredATL = _commandedHeight + 4;
 private _descentArrestHeight = ((_commandedHeight + 10) min 45);
 // Fast-rope calls use a tight box. Native sling calls may use a wider box
 // because setSlingLoad repositions viable cargo beneath the aircraft and is not
 // constrained by the personnel rope corridor.
 private _radius = (_captureRadius max 8) min 50;
+// A wide sling hookup may succeed anywhere inside 50 m, but latching the
+// centered state at that outer edge leaves no room for native braking drift.
+// Enter the wide state only inside the same 40 m offset used by its recenter
+// pad; the caller's full radius remains the final success envelope.
+private _centeringRadius = [_radius, (_radius - 10) max 10] select (_radius >= 20);
 // The Huron needs roughly one airframe length to brake without a low-level
 // orbit. Callers retain separate insertion and sling envelopes through the
 // base capture radius.
-private _stopRadius = _radius + 15;
+private _stopRadius = _radius + ([15, 30] select (_radius >= 20));
 private _startPos = getPosATL _heli;
 private _startDistance = _heli distance2D _target;
 // A helicopter handed over from landing/team recovery can already be just
@@ -67,17 +86,24 @@ _heli engineOn true;
 _heli land "NONE";
 _heli setVariable ["RT_nativeHoverFallback", false];
 _heli setVariable ["RT_nativeHoverAvoidanceShelf", false];
-_pilot enableAI "MOVE";
+call _resetPilotPlanner;
 _group setSpeedMode "LIMITED";
 _pilot doMove _throughPos;
 _heli limitSpeed ([90, 5] select (_startDistance <= 40));
 
 private _deadline = diag_tickTime + (_timeout max 30);
+// A failed terminal correction must not turn a two-minute recovery timeout
+// into several consecutive 90-second orbits. Wide sling alignment gets more
+// maneuvering margin; the tighter fast-rope corridor gets one short extension.
+private _hardDeadline = _deadline + ([30, 90] select (_radius >= 20));
 private _lastControlUpdate = -1;
 private _captureCommanded = false;
 private _captureOrigin = [0, 0, 0];
 private _captureAim = +_target;
 private _lastCaptureMoveCommand = -1;
+private _recenterAttempts = 0;
+private _recenterPad = objNull;
+private _recenterLandingActive = false;
 private _horizontalCentered = false;
 private _horizontalCenteredSince = -1;
 private _descentStartedAt = -1;
@@ -169,8 +195,11 @@ waitUntil {
       ];
       _throughPos = _target vectorAdd (_retryDirection vectorMultiply 140);
       _throughPos set [2, 0];
-      _pilot enableAI "MOVE";
-      _pilot doMove _throughPos;
+      call _resetPilotPlanner;
+      uiSleep 0.5;
+      _group move _throughPos;
+      _heli setDestination [_throughPos, "VEHICLE PLANNED", true];
+      _group setSpeedMode "LIMITED";
       _approachAttempt = _approachAttempt + 1;
       _passMinimumDistance = _distance;
       _lastApproachCommand = _now;
@@ -224,22 +253,101 @@ waitUntil {
   // that normally stops one airframe short from descending into terrain or
   // canopy beside an otherwise clear insertion point.
   if (_captureCommanded) then {
+    // A wide sling capture can begin at the outer edge of its hookup box and
+    // drift a few metres while doStop brakes the airframe. Do not leave the
+    // centered state latched forever: once safely settled outside the box,
+    // reopen lateral centering so the bounded landAt correction can recover.
+    if (
+      _horizontalCentered &&
+      {_distance > _radius} &&
+      {_horizontalSpeed <= 0.5}
+    ) then {
+      _horizontalCentered = false;
+      _horizontalCenteredSince = -1;
+      _descentStartedAt = -1;
+      _descentStage = 0;
+      _descentStageStableSince = -1;
+      _stableSince = -1;
+      [format [
+        "[RT] Native %1 settled outside its capture box; bounded recenter will reacquire: position=%2, distance=%3m.",
+        _label,
+        _pos,
+        _distance toFixed 2
+      ]] call RT_fnc_debugLog;
+    };
     _speedLimit = [5, 3] select _horizontalCentered;
     if (!_horizontalCentered) then {
       _desiredHeight = 45;
+      // landAt is only a lateral alignment aid here. If terrain makes its
+      // approach miss the telemetry box, cancel before it can become a real
+      // landing and climb back to the protected centering shelf.
+      if (
+        _recenterLandingActive &&
+        {(_pos # 2) <= (_commandedHeight + 8)} &&
+        {_distance > _centeringRadius}
+      ) then {
+        _heli landAt [_recenterPad, "None", -1, true];
+        _recenterLandingActive = false;
+        // This terrain has proven that another landing alignment can repeat
+        // the same near-vertical descent. Recompute a long point beyond the
+        // target and cross the box at the protected 45 m shelf instead.
+        private _safetyMoveDelta = _target vectorDiff _pos;
+        private _safetyMoveDirection = vectorNormalized [
+          _safetyMoveDelta # 0,
+          _safetyMoveDelta # 1,
+          0
+        ];
+        _captureAim = _target vectorAdd (
+          _safetyMoveDirection vectorMultiply 60
+        );
+        _captureAim set [2, 0];
+        call _resetPilotPlanner;
+        _group setSpeedMode "LIMITED";
+        _heli flyInHeight [45, true];
+        _heli limitSpeed 12;
+        _heli move _captureAim;
+        _lastCaptureMoveCommand = _now;
+        _deadline = (_deadline max (_now + 90)) min _hardDeadline;
+        [format [
+          "[RT] Native %1 landAt recenter cancelled at safety shelf; high through-move ordered: position=%2, distance=%3m, height=%4m, aim=%5.",
+          _label,
+          _pos,
+          _distance toFixed 2,
+          (_pos # 2) toFixed 2,
+          _captureAim
+        ]] call RT_fnc_debugLog;
+      };
+      // Five kilometres per hour is appropriate while crossing the capture
+      // box, but a settled Huron will not initiate a new lateral maneuver at
+      // that limit. Give a bounded recenter enough authority to accelerate,
+      // then restore the capture speed before it enters the target box.
+      if (_recenterAttempts > 0) then {
+        _speedLimit = [12, 5] select (_distance <= (_radius + 10));
+      };
       private _centeredNow =
-        _distance <= _radius &&
+        _distance <= _centeringRadius &&
         {_horizontalSpeed <= 3};
       if (_centeredNow) then {
         if (_horizontalCenteredSince < 0) then {
           _horizontalCenteredSince = _now;
         };
-        if ((_now - _horizontalCenteredSince) >= 1) then {
+        // A landing alignment is already braking toward a precise pad and may
+        // be descending. Cancel it on first valid entry to preserve altitude;
+        // ordinary through-passes still require a full second in the box.
+        private _centerDwellRequired = [1, 0] select _recenterLandingActive;
+        if ((_now - _horizontalCenteredSince) >= _centerDwellRequired) then {
           // The vehicle-level centering move deliberately aims beyond the
           // hover coordinate so the Huron cannot declare the leg complete
           // early. Cancel that temporary leg as soon as telemetry confirms
           // the airframe is centered; otherwise it keeps flying through the
           // target while the vertical controller is trying to descend.
+          while {waypoints _group isNotEqualTo []} do {
+            deleteWaypoint ((waypoints _group) # 0);
+          };
+          if (_recenterLandingActive && {!isNull _recenterPad}) then {
+            _heli landAt [_recenterPad, "None", -1, true];
+            _recenterLandingActive = false;
+          };
           doStop _pilot;
           _horizontalCentered = true;
           _descentStartedAt = _now;
@@ -256,33 +364,122 @@ waitUntil {
       } else {
         _horizontalCenteredSince = -1;
         // Heavy helicopters can declare a vehicle move complete one airframe
-        // short of its aim. When that leaves the aircraft fully stopped outside
-        // the terminal box, issue one measured second leg through the target.
-        // The ten-second gate prevents continuous movement-order spam.
+        // short of its aim. Wait until the aircraft is genuinely settled before
+        // issuing one measured second leg through the target. A wide sling call
+        // must correct outside its tighter centering radius, not only outside
+        // the caller's final hookup radius, or a settled 40-50 m miss becomes a
+        // dead band. The ten-second gate prevents movement-order spam.
         if (
           (_now - _lastCaptureMoveCommand) >= 10 &&
-          {_distance > _radius} &&
-          {_horizontalSpeed <= 1.5}
+          {_distance > _centeringRadius} &&
+          {_recenterAttempts < 5} &&
+          {_horizontalSpeed <= 0.5}
         ) then {
-          private _recenterDelta = _target vectorDiff _pos;
-          private _recenterDirection = vectorNormalized [
-            _recenterDelta # 0,
-            _recenterDelta # 1,
-            0
+          _captureAim = +_target;
+          if (_radius >= 20) then {
+            // A sling target is occupied by the wreck, so landAt correctly
+            // rejects a pad placed directly on it. Align to a clear point on
+            // the current side of the wreck that remains inside the caller's
+            // wide hookup envelope.
+            private _padOffsetDelta = _pos vectorDiff _target;
+            private _padOffsetDirection = vectorNormalized [
+              _padOffsetDelta # 0,
+              _padOffsetDelta # 1,
+              0
+            ];
+            _captureAim = _target vectorAdd (
+              _padOffsetDirection vectorMultiply ((_radius - 10) max 10)
+            );
+            _captureAim set [2, 0];
+          } else {
+            // Aim beyond a tight hover coordinate. On sloped terrain Arma can
+            // begin descending one airframe short of a pad placed directly on
+            // the target; a through-pad makes the approach cross the 8 m box
+            // so telemetry cancels landAt while the helicopter is still high.
+            private _padThroughDelta = _target vectorDiff _pos;
+            private _padThroughDirection = vectorNormalized [
+              _padThroughDelta # 0,
+              _padThroughDelta # 1,
+              0
+            ];
+            _captureAim = _target vectorAdd (
+              _padThroughDirection vectorMultiply 18
+            );
+            _captureAim set [2, 0];
+          };
+          // The initial vehicle-level move is a group move and therefore
+          // ignores waypoints. Reset the route, restore formation after any
+          // earlier doStop, then use Arma's native helicopter landing planner
+          // for exact lateral alignment. It is cancelled by the telemetry gate
+          // above before the aircraft can touch down.
+          while {waypoints _group isNotEqualTo []} do {
+            deleteWaypoint ((waypoints _group) # 0);
+          };
+          if (!isNull _recenterPad) then {
+            deleteVehicle _recenterPad;
+          };
+          _recenterPad = createVehicle [
+            "Land_HelipadEmpty_F",
+            _captureAim,
+            [],
+            0,
+            "CAN_COLLIDE"
           ];
-          _captureAim = _target vectorAdd (
-            _recenterDirection vectorMultiply 30
-          );
-          _captureAim set [2, 0];
-          _heli move _captureAim;
+          call _resetPilotPlanner;
+          uiSleep 0.5;
+          _recenterLandingActive = _heli landAt [
+            _recenterPad,
+            "GetIn",
+            -1,
+            true
+          ];
+          // Apply the terminal controls after replacing the movement order so
+          // this correction remains slow and high.
+          _group setSpeedMode "LIMITED";
+          _heli limitSpeed 12;
+          _heli flyInHeight [45, true];
+          _recenterAttempts = _recenterAttempts + 1;
           _lastCaptureMoveCommand = _now;
+          // A correction is only issued after the aircraft has fully settled.
+          // Give that new native maneuver its own bounded completion window
+          // instead of inheriting a nearly expired initial-approach deadline.
+          _deadline = (_deadline max (_now + 90)) min _hardDeadline;
           [format [
-            "[RT] Native %1 bounded recenter ordered: position=%2, distance=%3m, aim=%4.",
+            "[RT] Native %1 bounded landAt recenter ordered: attempt=%2, accepted=%3, position=%4, distance=%5m, aim=%6.",
             _label,
+            _recenterAttempts,
+            _recenterLandingActive,
             _pos,
             _distance toFixed 2,
             _captureAim
           ]] call RT_fnc_debugLog;
+          if (!_recenterLandingActive) then {
+            // A rejected landing alignment provides no movement order. Use
+            // the same high through-move as a safety-cancelled alignment so a
+            // rejected final attempt cannot leave the controller stationary.
+            private _rejectedMoveDelta = _target vectorDiff _pos;
+            private _rejectedMoveDirection = vectorNormalized [
+              _rejectedMoveDelta # 0,
+              _rejectedMoveDelta # 1,
+              0
+            ];
+            _captureAim = _target vectorAdd (
+              _rejectedMoveDirection vectorMultiply 60
+            );
+            _captureAim set [2, 0];
+            call _resetPilotPlanner;
+            _group setSpeedMode "LIMITED";
+            _heli flyInHeight [45, true];
+            _heli limitSpeed 12;
+            _heli move _captureAim;
+            [format [
+              "[RT] Native %1 landAt recenter rejected; high through-move ordered: position=%2, distance=%3m, aim=%4.",
+              _label,
+              _pos,
+              _distance toFixed 2,
+              _captureAim
+            ]] call RT_fnc_debugLog;
+          };
         };
       };
     } else {
@@ -291,7 +488,10 @@ waitUntil {
         {_commandedHeight >= 10} &&
         {_descentStartedAt >= 0} &&
         {(_now - _descentStartedAt) >= 10} &&
-        {(_pos # 2) > (_maximumMeasuredATL + 8)} &&
+        // Treat any stable shelf above the accepted band as a refusal. Keeping
+        // a separate margin here creates a dead band where the aircraft is too
+        // high to succeed but too low to trigger its configured fallback.
+        {(_pos # 2) > _maximumMeasuredATL} &&
         {abs _verticalSpeed <= 1} &&
         {_allowLowFallback || _acceptHighAvoidanceShelf}
       ) then {
@@ -323,7 +523,10 @@ waitUntil {
           // The forced sub-10 syntax preserves native AI flight but bypasses
           // the rotary-wing avoidance shelf. The canopy-clear site selected by
           // the caller makes this a safe hover fallback, never a landing order.
-          _descentStage = 2;
+          // Re-enter the staged descent so a high avoidance shelf cannot turn
+          // into an unchecked drop toward the sub-10 hover. Stage 0 commands
+          // the existing arrest shelf before terminal descent resumes.
+          _descentStage = 0;
           _descentStageStableSince = -1;
           [format [
             "[RT] Native %1 altitude-avoidance fallback engaged: requestedHeight=%2m, refusedHeight=%3m, fallbackHeight=%4m.",
@@ -387,7 +590,9 @@ waitUntil {
   if ((_now - _lastControlUpdate) >= _controlInterval) then {
     _group setSpeedMode "LIMITED";
     _heli limitSpeed _speedLimit;
-    _heli flyInHeight [_desiredHeight, true];
+    if (!_recenterLandingActive) then {
+      _heli flyInHeight [_desiredHeight, true];
+    };
     _lastControlUpdate = _now;
   };
 
@@ -412,6 +617,11 @@ waitUntil {
   };
 
   _success || {!_operational} || {_now >= _deadline}
+};
+
+if (!isNull _recenterPad) then {
+  _heli landAt [_recenterPad, "None", -1, true];
+  deleteVehicle _recenterPad;
 };
 
 if (!_success) then {

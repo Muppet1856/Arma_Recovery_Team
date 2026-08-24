@@ -82,10 +82,13 @@ if (alive _heli && {(_personnel findIf {vehicle _x isNotEqualTo _heli}) >= 0}) t
   } forEach _teamUnits;
 };
 
+private _notBoarded = _personnel select {
+  alive _x && {vehicle _x isNotEqualTo _heli}
+};
 private _boarded =
   alive _heli &&
   {!isNull effectiveCommander _heli} &&
-  {(_teamUnits findIf {alive _x && {vehicle _x isNotEqualTo _heli}}) < 0};
+  {_notBoarded isEqualTo []};
 
 if (_boarded) then {
   _heli engineOn true;
@@ -100,7 +103,10 @@ if (_boarded) then {
     count _teamUnits
   ]] call RT_fnc_debugLog;
 } else {
-  diag_log "[RT] Persistent rally asset could not board its ready-room personnel.";
+  diag_log format [
+    "[RT] Persistent rally asset could not board every ready-room member: missing=%1.",
+    _notBoarded
+  ];
 };
 
 _boarded

@@ -7,7 +7,7 @@ class CfgPatches
     name = "Recovery Team (Core)";
     author = "Muppet1856";
     requiredVersion = 2.06;
-    requiredAddons[] = {"A3_Modules_F"};
+    requiredAddons[] = {"A3_Modules_F", "ace_fastroping"};
     units[] = {"RT_Module_CallRecovery"};
     weapons[] = {};
     version = "1.10.0";
@@ -36,8 +36,10 @@ class CfgFunctions
       class recoverTeamByRope {};
       class nativePrecisionHover {};
       class initializeBase {};
+      class createRallyBriefingArea {};
       class dispatchBaseAsset {};
       class returnBaseAsset {};
+      class serviceRecoveredVehicle {};
       class enforceVehicleAccess {};
       class spawnHelo {};
       class cleanup {};
@@ -77,7 +79,8 @@ class CfgEditorSubcategories
 
 class CfgVehicles
 {
-  class Module_F
+  class Logic;
+  class Module_F: Logic
   {
     class ModuleDescription;
   };
@@ -88,8 +91,9 @@ class CfgVehicles
     scopeCurator = 2;
     displayName = "Call Recovery (Nearest Wreck)";
     icon = "\A3\ui_f\data\map\markers\military\pickup_CA.paa";
-    category = "RT_Editor";
-    subCategory = "RT_Editor_Modules";
+    category = "RT_Modules";
+    editorCategory = "RT_Editor";
+    editorSubcategory = "RT_Editor_Modules";
     faction = "RT_Modules";
     function = "RT_fnc_moduleCallRecovery";
     functionPriority = 1;

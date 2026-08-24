@@ -51,12 +51,13 @@ private _addList = {
 [
   "RT_RECOVERY_MODE",
   "Recovery Outcome",
-  "With a rally marker, choose whether the Huron deletes the returned wreck for mission respawn or repairs it at base. Without the marker, the aircraft always exits off-map with the wreck.",
+  "With a rally marker, choose whether the Huron deletes the returned wreck for mission respawn or has engineers repair it and drive it back to its mission origin. Without the marker, the aircraft always exits off-map with the wreck.",
   ["RESPAWN", "REPAIR"],
   ["Depart Map / Respawn", "Return to Repair Bay"],
-  0,
+  1,
   "Outcome"
 ] call _addList;
+["RT_ENGINEER_HELI_PICKUP_DISTANCE", "Engineer Helicopter Pickup Distance (m)", "After returning a repaired land vehicle to its mission origin, engineers walk back below this distance and are collected by the recovery helicopter above it.", 100, 3000, 750, 0, "Outcome"] call _addSlider;
 
 ["RT_HOVER_ALT", "Recovery Hover Altitude (m)", "Native AI hover used for ACE team insertion and sling hookup. ACE deployAI uses 34.5 m ropes by default; 30 m leaves rope margin while keeping a Huron above terrain and canopy.", 24, 32, 30, 1] call _addSlider;
 ["RT_CRUISE_ALT", "Cruise Altitude (m)", "Transit altitude to the target and base.", 30, 200, 60, 0] call _addSlider;

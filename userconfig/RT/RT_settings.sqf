@@ -11,9 +11,12 @@ RT_USE_AUTOSCAN          = false;
 RT_AUTOSCAN_INTERVAL     = 60;
 RT_WRECK_RETENTION       = 900;
 // "RESPAWN": depart with and delete the wreck for mission respawn.
-// "REPAIR": return the wreck to RT_Helicopter_Rally_Marker and repair it.
+// "REPAIR": lower the wreck at the rally, repair it, and drive it home.
 // Without the rally marker, every call uses off-map RESPAWN behavior.
-RT_RECOVERY_MODE         = "RESPAWN";
+RT_RECOVERY_MODE         = "REPAIR";
+// Engineers walk back after delivery below this distance. Above it, the
+// recovery helicopter collects them from the vehicle's mission origin.
+RT_ENGINEER_HELI_PICKUP_DISTANCE = 750;
 
 // ACE deployAI uses 34.5 m ropes by default. A 30 m native-AI recovery hover
 // leaves rope margin while keeping the Huron above terrain and canopy. Native

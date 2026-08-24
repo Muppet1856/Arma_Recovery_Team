@@ -15,6 +15,20 @@ if !(
 private _state = _wreck getVariable ["RT_recoveryState", "UNTRACKED"];
 if (_state isNotEqualTo "UNTRACKED") exitWith { true };
 
+// Dynamically created vehicles should already have this data from postInit's
+// EntityCreated handler. Retain the wreck location as an honest fallback when
+// another script created and destroyed a vehicle in the same scheduler frame.
+if (isNil {_wreck getVariable "RT_spawnPositionATL"}) then {
+  _wreck setVariable ["RT_spawnPositionATL", getPosATL _wreck, true];
+  _wreck setVariable ["RT_spawnDirection", getDir _wreck, true];
+  _wreck setVariable ["RT_spawnVectorDir", vectorDir _wreck, true];
+  _wreck setVariable ["RT_spawnVectorUp", vectorUp _wreck, true];
+  [format [
+    "[RT] Wreck %1 had no recorded mission origin; its destruction position will be used.",
+    _wreck
+  ]] call RT_fnc_debugLog;
+};
+
 _wreck setVariable ["RT_recoveryState", "AVAILABLE", true];
 _wreck setVariable ["BIS_fnc_GC_ignore", true, true];
 
